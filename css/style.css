@@ -12052,33 +12052,12 @@ body:not(#admin-app) .title-sponsor-card span {
 }
 
 /* ==========================================================================
-   EDITORIAL EVENT CARD HIGH-CONTRAST VENUE PILL & DETAILS ENFORCEMENT
-   Ensure venue badges ("SOIS Lab 01", etc.) are crisp black on white pill,
-   and date, coordinator name & phone have high contrast and zero hover effects.
+   EDITORIAL EVENT CARD PRIZE BADGE & DETAILS ENFORCEMENT (VENUE PILL REMOVED)
    ========================================================================== */
 body:not(#admin-app) .editorial-card.event-card .event-venue-pill,
 body:not(#admin-app) .event-card .event-venue-pill,
 .event-venue-pill {
-  position: absolute !important;
-  bottom: 12px !important;
-  left: 12px !important;
-  background: #FFFFFF !important;
-  background-color: #FFFFFF !important;
-  color: #000000 !important;
-  -webkit-text-fill-color: #000000 !important;
-  font-family: 'Inter', -apple-system, sans-serif !important;
-  font-size: 0.75rem !important;
-  font-weight: 800 !important;
-  padding: 0.28rem 0.75rem !important;
-  border-radius: 9999px !important;
-  border: 1.5px solid #000000 !important;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2) !important;
-  letter-spacing: 0.02em !important;
-  z-index: 5 !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  transform: none !important;
-  transition: none !important;
+  display: none !important;
 }
 
 body:not(#admin-app) .editorial-card.event-card .event-prize-badge,

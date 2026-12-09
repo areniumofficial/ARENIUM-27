@@ -2325,9 +2325,6 @@ function initEventsPage(db) {
           <span class="event-prize-badge" style="position: absolute; top: 12px; right: 12px; background: #000000; color: #FFFFFF !important; -webkit-text-fill-color: #FFFFFF !important; font-family: 'Inter', sans-serif; font-size: 0.78rem; font-weight: 700; padding: 0.3rem 0.75rem; border-radius: 9999px; z-index: 5;">
             ${ev.prize ? 'Prize: ' + ev.prize : 'Prize: ₹15,000'}
           </span>
-          <span class="event-venue-pill" style="position: absolute; bottom: 12px; left: 12px; background: #FFFFFF; color: #000000 !important; -webkit-text-fill-color: #000000 !important; font-family: 'Inter', sans-serif; font-size: 0.75rem; font-weight: 800; padding: 0.28rem 0.75rem; border-radius: 9999px; border: 1.5px solid #000000; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2); z-index: 5;">
-            ${ev.venue || 'SOIS Campus'}
-          </span>
         </div>
         <div class="team-card-content" style="padding: 1.5rem; display: flex; flex-direction: column; flex: 1; background: #FFFFFF;">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
