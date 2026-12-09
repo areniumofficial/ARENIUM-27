@@ -1802,6 +1802,8 @@ function initCountdown(db) {
 // 7. HERO CANVAS
 // ==========================================================================
 function initHeroCanvas() {
+  // Disabled: hero background keeps clean static campus view without floating particles
+  return;
   try {
     const canvas = document.getElementById("hero-canvas");
     if (!canvas) return;
