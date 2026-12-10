@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Roboto+Slab:wght@100..900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css?v=2027_ACCOM_BLACK_TEXT_V66">
+  <link rel="stylesheet" href="css/style.css?v=2027_SCANNER_V71">
 
     <style>
     /* ========================================================================
@@ -995,6 +995,9 @@
           } else if (targetTabId === "tab-registrations") {
             if (typeof renderAdminRegistrations === "function") renderAdminRegistrations(db);
             if (typeof renderRegistrationManualStatus === "function") renderRegistrationManualStatus(db);
+            if (typeof window.syncWithCoreBackend === "function") window.syncWithCoreBackend({ silent: true }).catch(function(){});
+          } else if (targetTabId === "tab-scanner") {
+            if (typeof window.syncWithCoreBackend === "function") window.syncWithCoreBackend({ silent: true }).catch(function(){});
           } else if (targetTabId === "tab-our-team") {
             if (typeof renderAdminTeam === "function") renderAdminTeam(db);
           } else if (targetTabId === "tab-overview") {
@@ -1829,7 +1832,7 @@
             </p>
           </div>
           <div style="display: flex; gap: 0.6rem; flex-wrap: wrap;">
-            <button class="btn btn-secondary" onclick="syncRegistrationsFromGoogleSheet()" style="background: rgba(16, 185, 129, 0.15); border: 1.5px solid #10B981; color: #047857; font-weight: 700; padding: 0.5rem 1rem; font-size: 0.8rem;">
+            <button class="btn btn-secondary" onclick="syncAllScannerDatabases()" style="background: rgba(16, 185, 129, 0.15); border: 1.5px solid #10B981; color: #047857; font-weight: 700; padding: 0.5rem 1rem; font-size: 0.8rem;">
                Sync / Refresh Database
             </button>
             <button class="btn btn-ghost" onclick="switchAdminTab('tab-registrations')" style="padding: 0.5rem 1rem; font-size: 0.8rem;">
@@ -1851,8 +1854,9 @@
             </div>
 
             <!-- Video Camera Viewport -->
-            <div id="gate-qr-reader" style="width: 100%; min-height: 280px; background: #0F172A; border-radius: 12px; overflow: hidden; display: flex; align-items: center; justify-content: center; color: #94A3B8; text-align: center; border: 2px dashed #38BDF8;">
-              <div id="gate-qr-reader-placeholder" style="padding: 2rem 1rem;">
+            <div style="position: relative; width: 100%; min-height: 280px; background: #0F172A; border-radius: 12px; overflow: hidden; border: 2px dashed #38BDF8;">
+              <div id="gate-qr-reader" style="width: 100%; min-height: 280px;"></div>
+              <div id="gate-qr-reader-placeholder" style="position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #94A3B8; text-align: center; padding: 2rem 1rem; background: #0F172A;">
                 <div style="font-size: 2.5rem; margin-bottom: 0.5rem;"></div>
                 <div style="color: #FFFFFF; font-weight: 700; margin-bottom: 0.3rem;">Camera Terminal Idle</div>
                 <div style="font-size: 0.78rem; color: #94A3B8; margin-bottom: 1rem;">Click the button below to start live scanning with your device camera.</div>
@@ -1860,6 +1864,7 @@
                    START CAMERA SCANNER
                 </button>
               </div>
+              <div id="gate-qr-file-reader" style="display: none;"></div>
             </div>
 
             <div style="display: flex; gap: 0.6rem; margin-top: 1rem; flex-wrap: wrap;">
@@ -2543,7 +2548,7 @@
   <script src="js/xlsx.full.min.js"></script>
   <script src="js/html5-qrcode.min.js"></script>
   <script src="js/qrcode.min.js"></script>
-  <script src="js/main.js?v=2027_ACCOM_BLACK_TEXT_V66"></script>
+  <script src="js/main.js?v=2027_SCANNER_V73"></script>
   <!-- ========================================================================
        PAYMENT PROOF PREVIEW MODAL
        ======================================================================== -->

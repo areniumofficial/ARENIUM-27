@@ -23,12 +23,101 @@ function resolveAssetPath(path, fallback = "images/coord-generic.svg") {
 }
 window.resolveAssetPath = resolveAssetPath;
 
-// Global backend endpoint (Localhost vs Production Vercel on MongoDB Atlas)
-window.CORE_BACKEND_URL = window.CORE_BACKEND_URL || (
+// Global backend endpoints (Localhost vs Production Vercel on MongoDB Atlas with automatic failover)
+window.CORE_BACKEND_ENDPOINTS = (
   (typeof window !== "undefined" && (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"))
-    ? "http://localhost:5000/api"
-    : "https://arenium-27-core.vercel.app/api"
+    ? ["http://localhost:5000/api", "https://arenium-27-core.vercel.app/api"]
+    : ["https://arenium-27-core.vercel.app/api", "http://localhost:5000/api"]
 );
+window.CORE_BACKEND_URL = window.CORE_BACKEND_URL || window.CORE_BACKEND_ENDPOINTS[0];
+
+window.coreApiFetch = async function(endpoint, options = {}) {
+  const path = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
+  const bases = window.__areniumCoreActiveBase
+    ? [window.__areniumCoreActiveBase, ...window.CORE_BACKEND_ENDPOINTS.filter(b => b !== window.__areniumCoreActiveBase)]
+    : window.CORE_BACKEND_ENDPOINTS;
+
+  let lastErr = null;
+  for (const base of bases) {
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const isLocalHostBase = base.includes("localhost") || base.includes("127.0.0.1");
+    const timer = (controller && isLocalHostBase)
+      ? setTimeout(() => controller.abort(), 2200)
+      : null;
+
+    try {
+      const fetchOpts = { ...options };
+      if (controller && !fetchOpts.signal) {
+        fetchOpts.signal = controller.signal;
+      }
+      const res = await fetch(`${base}${path}`, fetchOpts);
+      if (timer) clearTimeout(timer);
+      if (res.ok || res.status === 400 || res.status === 403 || res.status === 404) {
+        window.__areniumCoreActiveBase = base;
+        window.CORE_BACKEND_URL = base;
+        return res;
+      }
+    } catch (err) {
+      if (timer) clearTimeout(timer);
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error("ARENIUM CORE backend server unreachable");
+};
+
+window.ARENIUM_REG_STATUS_RANK = {
+  "Pending Verification": 1,
+  "Pending": 1,
+  "Rejected": 2,
+  "Confirmed": 3,
+  "Gate Cleared": 4,
+  "Checked In": 4
+};
+
+window.mergeRegistrationState = function(existing, incoming) {
+  if (!existing) return incoming;
+  if (!incoming) return existing;
+  const rankMap = window.ARENIUM_REG_STATUS_RANK || {};
+  const exRank = rankMap[existing.status] || (existing.paymentVerified ? 3 : 1);
+  const inRank = rankMap[incoming.status] || (incoming.paymentVerified ? 3 : 1);
+  const keepExisting = exRank > inRank || (existing.status === "Rejected" && incoming.status === "Pending Verification");
+
+  const merged = {
+    ...existing,
+    ...incoming,
+    paymentScreenshot: incoming.paymentScreenshot || existing.paymentScreenshot || "",
+    accommodationScreenshot: incoming.accommodationScreenshot || existing.accommodationScreenshot || ""
+  };
+  if (keepExisting) {
+    merged.status = existing.status;
+    merged.paymentVerified = existing.paymentVerified;
+    merged.paymentVerifiedAt = existing.paymentVerifiedAt || incoming.paymentVerifiedAt || null;
+    merged.paymentVerifiedBy = existing.paymentVerifiedBy || incoming.paymentVerifiedBy || null;
+    merged.checkedIn = Boolean(existing.checkedIn || existing.status === "Checked In");
+    merged.checkInTime = existing.checkInTime || incoming.checkInTime || "";
+    merged.checkedInAt = existing.checkedInAt || incoming.checkedInAt || null;
+  } else {
+    const isRej = incoming.status === "Rejected";
+    merged.paymentVerified = !isRej && Boolean(incoming.paymentVerified || incoming.status === "Confirmed" || incoming.status === "Checked In" || existing.paymentVerified);
+    merged.checkedIn = !isRej && Boolean(incoming.checkedIn || incoming.status === "Checked In" || existing.checkedIn || existing.status === "Checked In");
+    merged.checkInTime = incoming.checkInTime || existing.checkInTime || "";
+    merged.checkedInAt = incoming.checkedInAt || existing.checkedInAt || null;
+  }
+  return merged;
+};
+
+window.upsertLocalRegistration = function(db, regRecord) {
+  if (!db || !regRecord || !regRecord.id) return regRecord;
+  if (!Array.isArray(db.registrations)) db.registrations = [];
+  const targetUpper = String(regRecord.id).trim().toUpperCase();
+  const idx = db.registrations.findIndex(r => r.id && String(r.id).trim().toUpperCase() === targetUpper);
+  if (idx >= 0) {
+    db.registrations[idx] = window.mergeRegistrationState(db.registrations[idx], regRecord);
+    return db.registrations[idx];
+  }
+  db.registrations.unshift(regRecord);
+  return regRecord;
+};
 
 // ==========================================================================
 // 1. FESTDB (CENTRAL LOCALSTORAGE STATE ENGINE)
@@ -1224,7 +1313,7 @@ const FestDB = {
         coordinators: data.coordinators,
         team: data.team
       };
-      const res = await fetch(`${window.CORE_BACKEND_URL}/fest-config`, {
+      const res = await window.coreApiFetch("/fest-config", {
         method: "POST",
         headers: { "Content-Type": "application/json", "Cache-Control": "no-cache" },
         body: JSON.stringify({ festConfig: payload })
@@ -1257,8 +1346,8 @@ const FestDB = {
 
   async pullFromCloud() {
     try {
-      const url = `${window.CORE_BACKEND_URL}/fest-config?_t=${Date.now()}`;
-      const res = await fetch(url, {
+      const url = `/fest-config?_t=${Date.now()}`;
+      const res = await window.coreApiFetch(url, {
         cache: "no-store",
         headers: { "Cache-Control": "no-cache", "Pragma": "no-cache" }
       });
@@ -3533,6 +3622,11 @@ function initAdminPanel() {
   renderAdminSponsors(db);
   renderAdminGallery(db);
   renderAdminSettings(db);
+
+  // Pull latest registrations silently from CORE MongoDB Atlas on admin load
+  if (typeof window.syncWithCoreBackend === "function") {
+    window.syncWithCoreBackend({ silent: true }).catch(() => {});
+  }
 
   // Global Export / Import / Reset buttons
   const exportBtn = document.getElementById("admin-export-btn");
@@ -6506,7 +6600,7 @@ function renderAdminRegistrations(db) {
     let list = db.registrations || [];
 
     if (evVal !== "ALL") {
-      list = list.filter(r => r.eventId === evVal);
+      list = list.filter(r => r.eventId === evVal || r.event1Id === evVal || r.event2Id === evVal);
     }
     if (statusVal !== "ALL") {
       list = list.filter(r => r.status === statusVal);
@@ -6634,7 +6728,8 @@ window.CORE_BACKEND_URL = window.CORE_BACKEND_URL || (
 window.setAdminRegStatus = async function(regId, newStatus) {
   const db = FestDB.getData();
   if (!db.registrations) return;
-  const item = db.registrations.find(r => r.id === regId);
+  const item = db.registrations.find(r => r.id && r.id.toUpperCase() === String(regId).toUpperCase());
+  const activeAdminName = (typeof sessionStorage !== "undefined" && sessionStorage.getItem("arenium_admin_name")) || "Admin (ARENIUM 27)";
   if (item) {
     item.status = newStatus;
     item.paymentVerified = (newStatus === "Confirmed" || newStatus === "Checked In");
@@ -6648,12 +6743,12 @@ window.setAdminRegStatus = async function(regId, newStatus) {
     // Sync status change with ARENIUM 27 CORE backend
     try {
       const endpoint = (newStatus === "Confirmed" || newStatus === "Checked In")
-        ? `${window.CORE_BACKEND_URL}/registrations/${encodeURIComponent(regId)}/verify-payment`
-        : `${window.CORE_BACKEND_URL}/registrations/${encodeURIComponent(regId)}/reject-payment`;
-      await fetch(endpoint, {
+        ? `/registrations/${encodeURIComponent(item.id)}/verify-payment`
+        : `/registrations/${encodeURIComponent(item.id)}/reject-payment`;
+      await window.coreApiFetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ verifiedBy: "Admin (ARENIUM 27)", reason: "Status updated in Admin Portal" })
+        body: JSON.stringify({ adminName: activeAdminName, verifiedBy: activeAdminName, reason: "Status updated in Admin Portal" })
       });
     } catch (e) {
       console.warn("Could not sync status change with CORE backend:", e);
@@ -6665,14 +6760,14 @@ window.deleteAdminRegistration = async function(regId) {
   if (!confirm(`Are you sure you want to permanently delete registration ${regId}?`)) return;
   const db = FestDB.getData();
   if (!db.registrations) return;
-  db.registrations = db.registrations.filter(r => r.id !== regId);
+  db.registrations = db.registrations.filter(r => !r.id || r.id.toUpperCase() !== String(regId).toUpperCase());
   FestDB.saveData(db);
   renderAdminRegistrations(db);
   if (typeof renderAdminOverview === "function") renderAdminOverview(db);
 
   // Sync deletion with CORE backend
   try {
-    await fetch(`${window.CORE_BACKEND_URL}/registrations/${encodeURIComponent(regId)}`, {
+    await window.coreApiFetch(`/registrations/${encodeURIComponent(regId)}`, {
       method: "DELETE"
     });
   } catch (e) {
@@ -6697,6 +6792,7 @@ window.batchApproveAllPendingPayments = async function() {
   }
 
   const ids = pending.map(r => r.id);
+  const activeAdminName = (typeof sessionStorage !== "undefined" && sessionStorage.getItem("arenium_admin_name")) || "Admin (ARENIUM 27 Batch)";
   pending.forEach(r => {
     r.status = "Confirmed";
     r.paymentVerified = true;
@@ -6707,10 +6803,10 @@ window.batchApproveAllPendingPayments = async function() {
   if (typeof renderAdminOverview === "function") renderAdminOverview(db);
 
   try {
-    await fetch(`${window.CORE_BACKEND_URL}/registrations/batch-verify`, {
+    await window.coreApiFetch("/registrations/batch-verify", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ids, verifiedBy: "Admin (ARENIUM 27 Batch)" })
+      body: JSON.stringify({ ids, adminName: activeAdminName, verifiedBy: activeAdminName })
     });
   } catch (err) {
     console.warn("Could not reach CORE backend for batch verification, updated local FestDB:", err);
@@ -6841,7 +6937,7 @@ window.importRegistrationsFromExcelFile = function(inputEl) {
         }
         const base64String = btoa(binary);
 
-        await fetch(`${window.CORE_BACKEND_URL}/registrations/import-excel`, {
+        await window.coreApiFetch("/registrations/import-excel", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ fileBase64: base64String, filename: file.name })
@@ -6950,10 +7046,11 @@ window.exportRegistrationsCSV = function() {
   URL.revokeObjectURL(url);
 };
 
-window.syncWithCoreBackend = async function() {
+window.syncWithCoreBackend = async function(options = {}) {
+  const silent = Boolean(options && options.silent);
   const syncBtn = document.getElementById("btn-sync-core");
   let origHtml = "";
-  if (syncBtn) {
+  if (syncBtn && !silent) {
     origHtml = syncBtn.innerHTML;
     syncBtn.disabled = true;
     syncBtn.innerHTML = "Syncing with CORE...";
@@ -6963,8 +7060,8 @@ window.syncWithCoreBackend = async function() {
     const db = FestDB.getData();
     if (!Array.isArray(db.registrations)) db.registrations = [];
 
-    // Two-way sync: send local registrations to CORE, receive merged set
-    const syncRes = await fetch(`${window.CORE_BACKEND_URL}/sync/registrations`, {
+    // Two-way status-preserving sync: exchange local registrations with CORE MongoDB Atlas
+    const syncRes = await window.coreApiFetch("/sync/registrations", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ registrations: db.registrations })
@@ -6973,42 +7070,42 @@ window.syncWithCoreBackend = async function() {
     if (syncRes.ok) {
       const result = await syncRes.json();
       if (result.success && Array.isArray(result.registrations)) {
-        db.registrations = result.registrations;
-        FestDB.saveData(db);
+        result.registrations.forEach(cr => window.upsertLocalRegistration(db, cr));
+        FestDB.saveData(db, false);
         renderAdminRegistrations(db);
         if (typeof renderAdminOverview === "function") renderAdminOverview(db);
-        alert(`ARENIUM 27 CORE Sync Successful!\n\nSynchronized ${result.registrations.length} delegate passes.\nVerified: ${result.registrations.filter(r => r.paymentVerified).length} | Pending: ${result.registrations.filter(r => !r.paymentVerified).length}`);
-        return;
+        if (!silent) {
+          alert(`ARENIUM 27 CORE Sync Successful!\n\nSynchronized ${result.registrations.length} delegate passes.\nVerified: ${result.registrations.filter(r => r.paymentVerified).length} | Pending: ${result.registrations.filter(r => !r.paymentVerified).length}`);
+        }
+        return true;
       }
     }
 
     // Fallback: GET /api/registrations
-    const getRes = await fetch(`${window.CORE_BACKEND_URL}/registrations`);
+    const getRes = await window.coreApiFetch("/registrations");
     if (getRes.ok) {
       const data = await getRes.json();
-      if (data.success && Array.isArray(data.registrations)) {
-        data.registrations.forEach(cr => {
-          const idx = db.registrations.findIndex(r => r.id === cr.id);
-          if (idx >= 0) {
-            db.registrations[idx] = { ...db.registrations[idx], ...cr };
-          } else {
-            db.registrations.push(cr);
-          }
-        });
-        FestDB.saveData(db);
+      if (Array.isArray(data.registrations)) {
+        data.registrations.forEach(cr => window.upsertLocalRegistration(db, cr));
+        FestDB.saveData(db, false);
         renderAdminRegistrations(db);
         if (typeof renderAdminOverview === "function") renderAdminOverview(db);
-        alert(`ARENIUM 27 CORE Sync Successful!\n\nSynchronized ${db.registrations.length} delegate records with CORE backend.`);
-        return;
+        if (!silent) {
+          alert(`ARENIUM 27 CORE Sync Successful!\n\nSynchronized ${db.registrations.length} delegate records with CORE backend.`);
+        }
+        return true;
       }
     }
 
     throw new Error("Unable to connect to ARENIUM 27 CORE server.");
   } catch (err) {
-    console.error("CORE Sync failed:", err);
-    alert(`Could not connect to ARENIUM 27 CORE backend (${window.CORE_BACKEND_URL}):\n${err.message}\n\nPlease ensure ARENIUM 27 CORE server is running on port 5000.`);
+    console.warn("CORE Sync note:", err);
+    if (!silent) {
+      alert(`Could not connect to ARENIUM 27 CORE backend (${window.CORE_BACKEND_URL}):\n${err.message}\n\nPlease verify internet connectivity or ensure ARENIUM 27 CORE server is running.`);
+    }
+    return false;
   } finally {
-    if (syncBtn) {
+    if (syncBtn && !silent) {
       syncBtn.disabled = false;
       syncBtn.innerHTML = origHtml || "Sync with CORE Server";
     }
@@ -7055,7 +7152,7 @@ window.openManualRegModal = function() {
   renderAdminOverview(db);
 
   // Sync to CORE server
-  fetch(`${window.CORE_BACKEND_URL}/registrations`, {
+  window.coreApiFetch("/registrations", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(newReg)
@@ -7155,13 +7252,14 @@ document.addEventListener("click", function(e) {
 // ==========================================================================
 // 18.1 LIVE GOOGLE SHEETS SYNC CONTROLLER
 // ==========================================================================
-window.syncRegistrationsFromGoogleSheet = async function() {
+window.syncRegistrationsFromGoogleSheet = async function(options = {}) {
+  const silent = Boolean(options && options.silent);
   const db = FestDB.getData();
   const scriptUrl = (db.settings && db.settings.registrationConfig && db.settings.registrationConfig.googleSheetUrl) || "https://script.google.com/macros/s/AKfycbyQf200fHwcydhLqNW2YXVaADme2a4p0RXyc0at1YspDawEJ9oBIQw75tKY97LN35QH/exec";
 
   const syncBtn = document.getElementById("btn-sync-sheet");
   const origText = syncBtn ? syncBtn.innerHTML : "";
-  if (syncBtn) {
+  if (syncBtn && !silent) {
     syncBtn.disabled = true;
     syncBtn.innerHTML = "Syncing from Google Sheet...";
   }
@@ -7177,13 +7275,46 @@ window.syncRegistrationsFromGoogleSheet = async function() {
     if (!db.registrations) db.registrations = [];
 
     let newCount = 0;
+    const syncedRows = [];
+
     sheetData.forEach(row => {
-      const regId = row["Registration ID"];
+      const regId = row["Registration ID"] || row["Reg ID"];
       if (!regId) return;
 
-      const existingIndex = db.registrations.findIndex(r => r.id === regId);
+      const ev1Name = row["Primary Event (1)"] || row["Arena 1 (Selected)"] || row["Primary Event"] || "TECH ODYSSEY";
+      const ev2Raw = row["Second Event (2)"] || row["Arena 2 (Free)"] || "";
+      const ev3Raw = row["Third Event (3)"] || row["Arena 3 (Addon)"] || "";
+      const rawMembers = row["Team Members"] || row["Team Members Roster"] || "";
+      const catRaw = String(row["Category"] || "");
+      const isGuest = catRaw.toLowerCase().includes("guest") || String(regId).toUpperCase().startsWith("ARENIUM27-GUEST-");
+      const statusRaw = String(row["Status"] || "").trim();
+      const statusLower = statusRaw.toLowerCase();
+      const isVerifiedStatus = statusLower === "confirmed" || statusLower === "verified" || statusLower === "approved" || statusLower === "checked in" || statusLower === "paid";
+
+      // Parse embedded accommodation summary ("|| ACCOMMODATION (2P: Names • ₹1000 • UTR: ...)") if present
+      let accomSelected = false;
+      let accomCount = 0;
+      let accomNames = "";
+      let accomFee = "₹0";
+      let accomUtr = "";
+      const accomMatch = String(rawMembers).match(/\|\|\s*ACCOMMODATION\s*\((\d+)P:\s*([^•]+)\s*•\s*(₹\d+)\s*•\s*UTR:\s*([^)]+)\)/i);
+      if (accomMatch) {
+        accomSelected = true;
+        accomCount = parseInt(accomMatch[1], 10) || 1;
+        accomNames = accomMatch[2].trim();
+        accomFee = accomMatch[3].trim();
+        accomUtr = accomMatch[4].trim();
+      } else if (String(row["Accommodation"] || "").toLowerCase() === "yes") {
+        accomSelected = true;
+        accomCount = parseInt(row["Accom Count"] || "1", 10) || 1;
+        accomNames = row["Accom Participants"] || "";
+        accomFee = row["Accom Fee"] || `₹${accomCount * 500}`;
+        accomUtr = row["Accom UTR"] || "";
+      }
+
+      const existingIndex = db.registrations.findIndex(r => r.id && r.id.toUpperCase() === String(regId).toUpperCase());
       const regObj = {
-        id: regId,
+        id: String(regId).trim(),
         fullName: row["Full Name"] || "",
         email: row["Email"] || "",
         phone: String(row["Phone"] || "").replace(/^'/, ""),
@@ -7191,46 +7322,82 @@ window.syncRegistrationsFromGoogleSheet = async function() {
         usn: row["USN / Roll No"] || "",
         department: row["Department"] || "",
         yearSem: row["Year / Sem"] || "",
-        category: (row["Category"] || "").toLowerCase().includes("ext") ? "external" : "internal",
-        categoryLabel: row["Category"] || "Internal (Presidency University)",
-        eventId: "g-sheet",
-        eventName: row["Arena 1 (Selected)"] || "TECH ODYSSEY",
-        event1Name: row["Arena 1 (Selected)"] || "",
-        event2Name: row["Arena 2 (Free)"] || "",
-        event3Name: row["Arena 3 (Addon)"] || "",
-        regType: row["Participation Type"] || "Solo",
-        teamName: row["Team / Squad Name"] || "",
-        teamMembers: row["Team Members Roster"] || "",
-        feePaid: row["Registration Fee"] || "₹200",
-        utrId: row["UTR / Reference ID"] || "",
-        paymentScreenshot: row["Payment Screenshot URL"] || "",
-        status: row["Status"] || "Confirmed",
-        paymentVerified: (row["Status"] === "Confirmed" || row["Status"] === "Checked In"),
+        category: isGuest ? "guest" : (catRaw.toLowerCase().includes("ext") ? "external" : "internal"),
+        categoryLabel: catRaw || (isGuest ? "Guest / Attender Pass" : "Internal (Presidency University)"),
+        isGuestPass: isGuest,
+        eventId: isGuest ? "guest-pass" : ev1Name.toLowerCase().replace(/[^a-z0-9]/g, "-"),
+        eventName: ev1Name,
+        event1Name: ev1Name,
+        event2Name: ev2Raw === "-" ? "" : ev2Raw,
+        event3Name: ev3Raw === "-" ? "" : ev3Raw,
+        regType: row["Reg Type"] || row["Participation Type"] || "Solo",
+        teamName: (row["Team Name"] || row["Team / Squad Name"] || "") === "-" ? "" : (row["Team Name"] || row["Team / Squad Name"] || ""),
+        teamMembers: rawMembers === "-" ? "" : rawMembers,
+        feePaid: row["Fee Paid"] || row["Registration Fee"] || "₹200",
+        utrId: row["UTR / Ref ID"] || row["UTR / Reference ID"] || "",
+        paymentScreenshot: row["Payment Proof (Drive Link)"] || row["Payment Screenshot URL"] || "",
+        accommodationSelected: accomSelected,
+        accommodationCount: accomCount,
+        accommodationParticipants: accomNames,
+        accommodationFeePaid: accomFee,
+        accommodationUtrId: accomUtr,
+        status: statusRaw || "Pending Verification",
+        paymentVerified: isVerifiedStatus,
         timestamp: row["Timestamp"] || new Date().toISOString()
       };
 
       if (existingIndex >= 0) {
-        db.registrations[existingIndex] = { ...db.registrations[existingIndex], ...regObj };
+        db.registrations[existingIndex] = window.mergeRegistrationState(db.registrations[existingIndex], regObj);
+        syncedRows.push(db.registrations[existingIndex]);
       } else {
         db.registrations.unshift(regObj);
+        syncedRows.push(regObj);
         newCount++;
       }
     });
 
-    FestDB.saveData(db);
+    FestDB.saveData(db, false);
     renderAdminRegistrations(db);
     renderAdminOverview(db);
 
-    alert(`Google Sheet Sync Successful!\n\nSynchronized ${sheetData.length} total delegate records (${newCount} new records pulled from live Excel).`);
+    // Also push merged sheet records to CORE Atlas so Admin/Volunteer scanners everywhere stay synced
+    try {
+      await window.coreApiFetch("/sync/registrations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ registrations: syncedRows })
+      });
+    } catch (_) {}
+
+    if (!silent) {
+      alert(`Google Sheet Sync Successful!\n\nSynchronized ${sheetData.length} total delegate records (${newCount} new records pulled from live Sheet & synced with CORE).`);
+    }
+    return true;
   } catch (err) {
     console.error("Sheet sync failed:", err);
-    alert("Google Sheet Sync error: " + err.message);
+    if (!silent) alert("Google Sheet Sync error: " + err.message);
+    return false;
   } finally {
-    if (syncBtn) {
+    if (syncBtn && !silent) {
       syncBtn.disabled = false;
       syncBtn.innerHTML = origText || "Google Sheet";
     }
   }
+};
+
+window.syncAllScannerDatabases = async function() {
+  const coreOk = await window.syncWithCoreBackend({ silent: true });
+  const sheetOk = await window.syncRegistrationsFromGoogleSheet({ silent: true });
+  const db = FestDB.getData();
+  renderAdminRegistrations(db);
+  renderAdminOverview(db);
+  const total = (db.registrations || []).length;
+  alert(
+    `Database Refresh Complete!\n\n` +
+    `• CORE Cloud MongoDB Atlas: ${coreOk ? "Synced ✓" : "Unavailable (Local cache used)"}\n` +
+    `• Live Google Sheet: ${sheetOk ? "Synced ✓" : "Unavailable"}\n` +
+    `• Total Passes Ready for Gate Scanner: ${total}`
+  );
 };
 
 window.printAdminPassModal = function() {
@@ -7432,6 +7599,7 @@ window.viewAdminPassModal = function(regId) {
 // 18.3 GATE QR SCANNER & LIVE VERIFICATION TERMINAL
 // ==========================================================================
 let gateHtml5QrCode = null;
+let gateFileHtml5QrCode = null;
 let currentScannedReg = null;
 
 function playScanBeep(success = true) {
@@ -7497,7 +7665,7 @@ window.stopGateQrScanner = function() {
   if (gateHtml5QrCode && gateHtml5QrCode.isScanning) {
     gateHtml5QrCode.stop().then(() => {
       gateHtml5QrCode.clear();
-      if (placeholder) placeholder.style.display = "block";
+      if (placeholder) placeholder.style.display = "flex";
       if (stopBtn) stopBtn.style.display = "none";
       if (indicator) {
         indicator.textContent = "STOPPED";
@@ -7508,7 +7676,7 @@ window.stopGateQrScanner = function() {
       }
     }).catch(err => console.error(err));
   } else {
-    if (placeholder) placeholder.style.display = "block";
+    if (placeholder) placeholder.style.display = "flex";
     if (stopBtn) stopBtn.style.display = "none";
     if (indicator) {
       indicator.textContent = "IDLE";
@@ -7520,30 +7688,181 @@ window.stopGateQrScanner = function() {
   }
 };
 
-window.scanQrFromFile = function(file) {
-  if (!file) return;
-  if (!gateHtml5QrCode) {
-    gateHtml5QrCode = new Html5Qrcode("gate-qr-reader");
+async function decodeQrFileWithFallback(scannerInstance, file) {
+  if (!file) throw new Error("No QR image file provided.");
+  // 1) Native Chromium BarcodeDetector handles high-density/mask-3 QRs cleanly when available
+  if (typeof window !== "undefined" && typeof window.BarcodeDetector === "function" && typeof createImageBitmap === "function") {
+    try {
+      const detector = new window.BarcodeDetector({ formats: ["qr_code"] });
+      const bmp = await createImageBitmap(file);
+      try {
+        const codes = await detector.detect(bmp);
+        if (Array.isArray(codes) && codes[0]?.rawValue) return codes[0].rawValue;
+      } finally {
+        if (typeof bmp.close === "function") bmp.close();
+      }
+    } catch (_) {}
   }
 
-  gateHtml5QrCode.scanFile(file, true)
-    .then(decodedText => {
-      handleGateQrScanned(decodedText);
-    })
-    .catch(err => {
-      alert("No valid QR code could be detected in this image: " + err);
+  // 2) Standard html5-qrcode ZXing decode
+  let firstErr = null;
+  try {
+    return await scannerInstance.scanFile(file, false);
+  } catch (err) {
+    firstErr = err;
+  }
+
+  // 3) Canvas fallback (quiet-zone padding, rotations, and rescaling bypasses ZXing FinderPatternFinder mask traps)
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("Could not load QR image."));
+      el.src = url;
     });
+    const w0 = img.naturalWidth || img.width;
+    const h0 = img.naturalHeight || img.height;
+    const attempts = [
+      { maxDim: null, deg: 180, pad: 16, smooth: false },
+      { maxDim: null, deg: 90, pad: 16, smooth: false },
+      { maxDim: null, deg: 270, pad: 16, smooth: false },
+      { maxDim: 220, deg: 180, pad: 16, smooth: false },
+      { maxDim: 220, deg: 0, pad: 16, smooth: false },
+      { maxDim: 180, deg: 180, pad: 12, smooth: false },
+      { maxDim: 300, deg: 0, pad: 16, smooth: true }
+    ];
+    for (const cfg of attempts) {
+      const scale = cfg.maxDim ? (cfg.maxDim / Math.max(w0, h0)) : 1;
+      const rw = Math.max(80, Math.round(w0 * scale));
+      const rh = Math.max(80, Math.round(h0 * scale));
+      const rotSwap = (cfg.deg === 90 || cfg.deg === 270);
+      const cw = (rotSwap ? rh : rw) + cfg.pad * 2;
+      const ch = (rotSwap ? rw : rh) + cfg.pad * 2;
+      const canvas = document.createElement("canvas");
+      canvas.width = cw;
+      canvas.height = ch;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) continue;
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillRect(0, 0, cw, ch);
+      ctx.imageSmoothingEnabled = Boolean(cfg.smooth);
+      ctx.save();
+      ctx.translate(cw / 2, ch / 2);
+      ctx.rotate((cfg.deg * Math.PI) / 180);
+      ctx.drawImage(img, -rw / 2, -rh / 2, rw, rh);
+      ctx.restore();
+      const blob = await new Promise((res) => canvas.toBlob(res, "image/png"));
+      if (!blob) continue;
+      const retryFile = new File([blob], "qr-retry.png", { type: "image/png" });
+      try {
+        return await scannerInstance.scanFile(retryFile, false);
+      } catch (_) {}
+    }
+    throw firstErr || new Error("No valid QR code found.");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+window.scanQrFromFile = async function(file) {
+  const fileInput = document.getElementById("gate-qr-file-input");
+  if (!file) return;
+  try {
+    if (gateHtml5QrCode && gateHtml5QrCode.isScanning) {
+      try {
+        await gateHtml5QrCode.stop();
+        gateHtml5QrCode.clear();
+      } catch (_) {}
+      const placeholder = document.getElementById("gate-qr-reader-placeholder");
+      const stopBtn = document.getElementById("btn-stop-scanner");
+      if (placeholder) placeholder.style.display = "flex";
+      if (stopBtn) stopBtn.style.display = "none";
+    }
+    let fileTarget = document.getElementById("gate-qr-file-reader");
+    if (!fileTarget) {
+      fileTarget = document.createElement("div");
+      fileTarget.id = "gate-qr-file-reader";
+      fileTarget.style.display = "none";
+      document.body.appendChild(fileTarget);
+    }
+    if (!gateFileHtml5QrCode) {
+      gateFileHtml5QrCode = new Html5Qrcode("gate-qr-file-reader");
+    }
+    const decodedText = await decodeQrFileWithFallback(gateFileHtml5QrCode, file);
+    handleGateQrScanned(decodedText);
+  } catch (err) {
+    alert("No valid QR code could be detected in this image: " + err);
+  } finally {
+    if (fileInput) fileInput.value = "";
+  }
 };
 
 window.lookupManualGatePass = function() {
   const input = document.getElementById("manual-scan-input");
   const query = input ? input.value.trim() : "";
   if (!query) {
-    alert("Please enter a Registration ID or USN to look up.");
+    alert("Please enter a Registration ID, Guest Pass ID, USN, or UTR to look up.");
     return;
   }
   handleGateQrScanned(query);
 };
+
+function extractGateScanTokens(rawText) {
+  const raw = String(rawText || "").trim();
+  const tokens = new Set();
+  const add = (val) => {
+    const clean = String(val || "").trim().toUpperCase();
+    if (clean) tokens.add(clean);
+  };
+
+  [
+    /ARENIUM27-(?:REG|GUEST)-[A-Z0-9-]+/gi,
+    /AR27-[A-Z0-9-]+/gi,
+    /TEST-[A-Z0-9-]+/gi
+  ].forEach((re) => {
+    const matches = raw.match(re);
+    if (matches) matches.forEach(add);
+  });
+
+  [
+    /(?:REG ID|PASS ID|UTR REF)\s*:\s*([^\r\n]+)/gi,
+    /(?:^|\n)\s*ID\s*:\s*([^\r\n]+)/gi
+  ].forEach((re) => {
+    let m;
+    while ((m = re.exec(raw)) !== null) {
+      add(m[1]);
+    }
+  });
+
+  if (raw.startsWith("{")) {
+    try {
+      const json = JSON.parse(raw);
+      if (json.regId) add(json.regId);
+      if (json.id) add(json.id);
+      if (json.rollNumber) add(json.rollNumber);
+      if (json.usn) add(json.usn);
+      if (json.teamName) add(json.teamName);
+    } catch (_) {}
+  }
+
+  add(raw);
+  return { raw, upperRaw: raw.toUpperCase(), tokens };
+}
+
+function getLocalRegUsns(reg) {
+  const list = [];
+  if (reg.usn) list.push(String(reg.usn).trim().toUpperCase());
+  if (reg.guest2Usn) list.push(String(reg.guest2Usn).trim().toUpperCase());
+  [reg.teamMembersList, reg.ev1TeamMembersList, reg.ev2TeamMembersList].forEach(arr => {
+    if (Array.isArray(arr)) {
+      arr.forEach(m => {
+        if (m && m.usn) list.push(String(m.usn).trim().toUpperCase());
+      });
+    }
+  });
+  return list;
+}
 
 window.handleGateQrScanned = async function(rawText) {
   const resultBody = document.getElementById("gate-scan-result-body");
@@ -7553,33 +7872,47 @@ window.handleGateQrScanned = async function(rawText) {
   const db = FestDB.getData();
   const list = db.registrations || [];
 
-  // 1. Try to find Registration ID in rawText
-  const regIdMatch = rawText.match(/ARENIUM27-(?:REG|GUEST)-[0-9]+/i) || rawText.match(/AR27-[A-Z0-9-]+/i) || rawText.match(/TEST-[A-Z0-9-]+/i);
-  const targetId = regIdMatch ? regIdMatch[0].toUpperCase() : rawText.trim().toUpperCase();
+  // 1. Extract all candidate Registration IDs / USNs / JSON tokens
+  const parsed = extractGateScanTokens(rawText);
+  const regIdMatch = String(rawText).match(/ARENIUM27-(?:REG|GUEST)-[A-Z0-9-]+/i) || String(rawText).match(/AR27-[A-Z0-9-]+/i) || String(rawText).match(/TEST-[A-Z0-9-]+/i);
+  const targetId = regIdMatch ? regIdMatch[0].toUpperCase() : parsed.upperRaw;
 
-  // 2. Query CORE Backend API for synchronized gate check-in
+  // 2. Query CORE Backend API with auto failover (localhost <-> Vercel MongoDB Atlas)
   let coreData = null;
   try {
-    const res = await fetch(`${window.CORE_BACKEND_URL}/registrations/scan`, {
+    const activeAdminName = (typeof sessionStorage !== "undefined" && sessionStorage.getItem("arenium_admin_name")) || "ARENIUM 27 Gate Admin";
+    const res = await window.coreApiFetch("/registrations/scan", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ qrData: rawText, scannerSource: "ARENIUM 27 Gate" })
+      body: JSON.stringify({ qrData: rawText, volunteerName: activeAdminName, scannerSource: "ARENIUM 27 Gate Admin" })
     });
-    coreData = await res.json();
+    const ct = res.headers.get("content-type") || "";
+    if (ct.includes("application/json")) {
+      coreData = await res.json();
+    }
   } catch (e) {
     console.warn("CORE backend unavailable during scan, using local FestDB:", e);
   }
 
-  // 3. Match registration in local FestDB or from CORE response
+  // 3. Match registration from CORE response or priority local FestDB lookup (ID -> UTR -> USN -> Name -> Team)
   let matchedReg = (coreData && coreData.registration) ? coreData.registration : null;
   if (!matchedReg) {
-    matchedReg = list.find(r => 
-      (targetId && r.id && r.id.toUpperCase() === targetId) ||
-      (r.id && r.id.toUpperCase() === rawText.trim().toUpperCase()) ||
-      (r.usn && r.usn.toUpperCase() === rawText.trim().toUpperCase()) ||
-      (r.utrId && r.utrId.toUpperCase() === rawText.trim().toUpperCase()) ||
-      (r.fullName && r.fullName.toUpperCase() === rawText.trim().toUpperCase())
-    );
+    const isLocalGuest = (r) => Boolean(r && (r.isGuestPass || r.category === "guest" || (r.id && String(r.id).toUpperCase().startsWith("ARENIUM27-GUEST-"))));
+    matchedReg =
+      list.find(r => r.id && parsed.tokens.has(String(r.id).trim().toUpperCase())) ||
+      list.find(r => r.utrId && parsed.tokens.has(String(r.utrId).trim().toUpperCase())) ||
+      list.find(r => !isLocalGuest(r) && getLocalRegUsns(r).some(u => parsed.tokens.has(u))) ||
+      list.find(r => getLocalRegUsns(r).some(u => parsed.tokens.has(u))) ||
+      list.find(r => r.fullName && String(r.fullName).trim().toUpperCase() === parsed.upperRaw) ||
+      list.find(r => !isLocalGuest(r) && r.teamName && String(r.teamName).trim().toUpperCase() === parsed.upperRaw) ||
+      list.find(r => r.teamName && String(r.teamName).trim().toUpperCase() === parsed.upperRaw) ||
+      null;
+  } else {
+    // Upsert CORE-returned record into local FestDB so Admin table stays synced cleanly
+    matchedReg = window.upsertLocalRegistration(db, matchedReg);
+    FestDB.saveData(db, false);
+    renderAdminRegistrations(db);
+    if (typeof renderAdminOverview === "function") renderAdminOverview(db);
   }
 
   currentScannedReg = matchedReg;
@@ -7607,8 +7940,8 @@ window.handleGateQrScanned = async function(rawText) {
           ${rawText}
         </div>
         <div style="display:flex; gap:0.5rem; margin-top:1rem; flex-wrap:wrap;">
-          <button type="button" class="btn btn-primary" onclick="syncWithCoreBackend()" style="padding: 0.5rem 1.2rem; font-size: 0.82rem;">
-            Sync from CORE Server
+          <button type="button" class="btn btn-primary" onclick="syncAllScannerDatabases()" style="padding: 0.5rem 1.2rem; font-size: 0.82rem;">
+            Sync All Databases
           </button>
           <button type="button" class="btn btn-ghost" onclick="openManualRegModal()" style="padding: 0.5rem 1.2rem; font-size: 0.82rem;">
             + On-Spot Registration
@@ -7621,17 +7954,23 @@ window.handleGateQrScanned = async function(rawText) {
 
   // Check verification state
   const isRejected = matchedReg.status === "Rejected";
-  const isPaymentVerified = (coreData && coreData.cleared) || 
-    (matchedReg.status === "Confirmed" || matchedReg.status === "Checked In" || matchedReg.paymentVerified === true);
+  const isPaymentVerified = !isRejected && Boolean(
+    (coreData && coreData.cleared) ||
+    matchedReg.status === "Confirmed" ||
+    matchedReg.status === "Checked In" ||
+    matchedReg.status === "Gate Cleared" ||
+    matchedReg.paymentVerified === true
+  );
 
-  const isGuest = Boolean(matchedReg.isGuestPass || matchedReg.category === "guest" || (matchedReg.id && String(matchedReg.id).startsWith("ARENIUM27-GUEST-")));
+  const isGuest = Boolean(matchedReg.isGuestPass || matchedReg.category === "guest" || (matchedReg.id && String(matchedReg.id).toUpperCase().startsWith("ARENIUM27-GUEST-")));
   const isTeam = !isGuest && matchedReg.regType === "Team";
   const teamDisplayName = isTeam ? (matchedReg.teamName || "Squad") : (matchedReg.teamName ? `${matchedReg.fullName} (${matchedReg.teamName})` : matchedReg.fullName);
-  const isInt = (matchedReg.category === "internal" || !matchedReg.category);
+  const isInt = (!isGuest && (matchedReg.category === "internal" || !matchedReg.category));
   const catLabel = matchedReg.categoryLabel || (isGuest ? "Guest / Visitor Pass" : (isInt ? "Internal (Presidency University)" : "External (Other Institution)"));
   const arenas = isGuest
     ? `${matchedReg.guestRole || 'Faculty / Attender'}${matchedReg.guest2Name ? ' + ' + matchedReg.guest2Name + ' (ID: ' + (matchedReg.guest2Usn || 'N/A') + ')' : ''}${matchedReg.associatedEventName ? ' · ' + matchedReg.associatedEventName : ''}${matchedReg.teamName ? ' · Team: ' + matchedReg.teamName : ''}`
     : [matchedReg.event1Name || matchedReg.eventName, matchedReg.event2Name, matchedReg.event3Name].filter(b => b && b !== '-').join(" • ");
+  const hasAccom = Boolean(matchedReg.accommodationSelected && (matchedReg.accommodationCount || 0) > 0);
   const isCheckedIn = (matchedReg.status === "Checked In" || matchedReg.status === "Gate Cleared" || (coreData && coreData.alreadyCheckedIn));
 
   // CASE 2: PAYMENT NOT VERIFIED OR REJECTED (ENTRY BLOCKED!)
@@ -7669,6 +8008,7 @@ window.handleGateQrScanned = async function(rawText) {
           <div><strong style="color: #64748B; font-size: 0.72rem; text-transform: uppercase; display: block;">College:</strong> ${matchedReg.college || 'Presidency University'}</div>
           <div><strong style="color: #64748B; font-size: 0.72rem; text-transform: uppercase; display: block;">Category &amp; Fee:</strong> <span style="color: #0369A1; font-weight: 700;">${catLabel}</span> &bull; <strong style="color: #DC2626;">${matchedReg.feePaid || '₹200'} (UNVERIFIED)</strong></div>
           <div><strong style="color: #64748B; font-size: 0.72rem; text-transform: uppercase; display: block;">Payment UTR:</strong> <code style="color: #B45309; font-weight:700;">${matchedReg.utrId || 'N/A'}</code></div>
+          ${hasAccom ? `<div style="grid-column: 1 / -1; background:#F5F3FF; border:1px solid #C4B5FD; padding:0.5rem 0.75rem; border-radius:8px; color:#5B21B6;"><strong>Accommodation (Invoice 2):</strong> ${matchedReg.accommodationCount} Person(s) (${matchedReg.accommodationParticipants || matchedReg.fullName}) · <strong>${matchedReg.accommodationFeePaid || ('₹' + (matchedReg.accommodationCount * 500))}</strong> · UTR: <code>${matchedReg.accommodationUtrId || 'N/A'}</code></div>` : ''}
           <div style="grid-column: 1 / -1;"><strong style="color: #64748B; font-size: 0.72rem; text-transform: uppercase; display: block;">Registered Arenas:</strong> <strong style="color: #0F172A;">${arenas || 'General Fest Entry'}</strong></div>
         </div>
 
@@ -7677,11 +8017,16 @@ window.handleGateQrScanned = async function(rawText) {
             Verify Payment &amp; Clear Gate Entry Now
           </button>
           ${matchedReg.paymentScreenshot ? `
-            <button type="button" class="btn btn-ghost" onclick="viewAdminProof('${matchedReg.id}')" style="padding: 0.6rem 1.1rem; font-size: 0.82rem; color: #0284C7; border-color: #0284C7;">
-              View Payment Proof
+            <button type="button" class="btn btn-ghost" onclick="viewAdminProof('${matchedReg.id}', 'event')" style="padding: 0.6rem 1.1rem; font-size: 0.82rem; color: #0284C7; border-color: #0284C7;">
+              ${hasAccom ? 'View Event Proof' : 'View Payment Proof'}
             </button>
           ` : ''}
-          <button type="button" class="btn btn-ghost" onclick="setAdminRegStatus('${matchedReg.id}', 'Rejected')" style="padding: 0.6rem 1.1rem; font-size: 0.82rem; color: #E11D48; border-color: #E11D48;">
+          ${hasAccom && matchedReg.accommodationScreenshot ? `
+            <button type="button" class="btn btn-ghost" onclick="viewAdminProof('${matchedReg.id}', 'accommodation')" style="padding: 0.6rem 1.1rem; font-size: 0.82rem; color: #6D28D9; border-color: #8B5CF6;">
+              View Accom Proof
+            </button>
+          ` : ''}
+          <button type="button" class="btn btn-ghost" onclick="setAdminRegStatus('${matchedReg.id}', 'Rejected'); handleGateQrScanned('${matchedReg.id}');" style="padding: 0.6rem 1.1rem; font-size: 0.82rem; color: #E11D48; border-color: #E11D48;">
             Mark Rejected
           </button>
         </div>
@@ -7700,16 +8045,18 @@ window.handleGateQrScanned = async function(rawText) {
     clearancePill.style.borderColor = "#10B981";
   }
 
-  // Synchronize local DB check-in state
-  const localReg = list.find(r => r.id === matchedReg.id);
-  if (localReg) {
-    localReg.status = "Checked In";
-    localReg.paymentVerified = true;
-    if (!localReg.checkInTime) {
-      localReg.checkInTime = new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
+  // Synchronize local DB check-in state cleanly
+  const syncedLocalReg = window.upsertLocalRegistration(db, matchedReg);
+  if (syncedLocalReg) {
+    syncedLocalReg.status = "Checked In";
+    syncedLocalReg.paymentVerified = true;
+    syncedLocalReg.checkedIn = true;
+    if (!syncedLocalReg.checkInTime) {
+      syncedLocalReg.checkInTime = new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
     }
-    FestDB.saveData(db);
+    FestDB.saveData(db, false);
     renderAdminRegistrations(db);
+    if (typeof renderAdminOverview === "function") renderAdminOverview(db);
   }
 
   resultBody.innerHTML = `
@@ -7734,7 +8081,7 @@ window.handleGateQrScanned = async function(rawText) {
         <div><strong style="color: #64748B; font-size: 0.72rem; text-transform: uppercase; display: block;">Participation:</strong> <strong>${isGuest ? 'Guest Entry (' + (matchedReg.guestCount || (matchedReg.guest2Name ? 2 : 1)) + ' Attender' + ((matchedReg.guestCount || (matchedReg.guest2Name ? 2 : 1)) > 1 ? 's' : '') + ')' : (isTeam ? 'Team Entry' : 'Solo Entry')}</strong></div>
         <div><strong style="color: #64748B; font-size: 0.72rem; text-transform: uppercase; display: block;">Fee Paid (Event):</strong> <strong style="color: #047857;">${matchedReg.feePaid || '₹200'} (Verified )</strong></div>
         <div><strong style="color: #64748B; font-size: 0.72rem; text-transform: uppercase; display: block;">Event UTR ID:</strong> <code style="color: #475569;">${matchedReg.utrId || 'N/A'}</code></div>
-        ${matchedReg.accommodationSelected ? `<div style="grid-column: 1 / -1; background:#F5F3FF; border:1px solid #C4B5FD; padding:0.5rem 0.75rem; border-radius:8px; color:#5B21B6;"><strong>Accommodation (Invoice 2):</strong> ${matchedReg.accommodationCount || 1} Person(s) (${matchedReg.accommodationParticipants || matchedReg.fullName}) · <strong>${matchedReg.accommodationFeePaid || '₹500'}</strong> · UTR: <code>${matchedReg.accommodationUtrId || 'N/A'}</code></div>` : ''}
+        ${hasAccom ? `<div style="grid-column: 1 / -1; background:#F5F3FF; border:1px solid #C4B5FD; padding:0.5rem 0.75rem; border-radius:8px; color:#5B21B6;"><strong>Accommodation (Invoice 2):</strong> ${matchedReg.accommodationCount || 1} Person(s) (${matchedReg.accommodationParticipants || matchedReg.fullName}) · <strong>${matchedReg.accommodationFeePaid || '₹500'}</strong> · UTR: <code>${matchedReg.accommodationUtrId || 'N/A'}</code></div>` : ''}
         <div style="grid-column: 1 / -1;"><strong style="color: #64748B; font-size: 0.72rem; text-transform: uppercase; display: block;">Registered Arenas:</strong> <strong style="color: #0F172A;">${arenas || 'General Fest Entry'}</strong></div>
       </div>
 
@@ -7759,25 +8106,30 @@ window.handleGateQrScanned = async function(rawText) {
 
 window.verifyAndCheckInFromGate = async function(regId) {
   const db = FestDB.getData();
-  const reg = (db.registrations || []).find(r => r.id === regId);
+  const activeAdminName = (typeof sessionStorage !== "undefined" && sessionStorage.getItem("arenium_admin_name")) || "Gate Scanner Admin";
+  let reg = (db.registrations || []).find(r => r.id && r.id.toUpperCase() === String(regId).toUpperCase());
+  if (!reg && currentScannedReg && currentScannedReg.id && currentScannedReg.id.toUpperCase() === String(regId).toUpperCase()) {
+    reg = window.upsertLocalRegistration(db, currentScannedReg);
+  }
   if (reg) {
     reg.status = "Checked In";
     reg.paymentVerified = true;
+    reg.checkedIn = true;
     reg.verifiedAt = new Date().toISOString();
     reg.checkInTime = new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
-    FestDB.saveData(db);
+    FestDB.saveData(db, false);
   }
 
   try {
-    await fetch(`${window.CORE_BACKEND_URL}/registrations/${encodeURIComponent(regId)}/verify-payment`, {
+    await window.coreApiFetch(`/registrations/${encodeURIComponent(regId)}/verify-payment`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ verifiedBy: "Gate Scanner Admin" })
+      body: JSON.stringify({ adminName: activeAdminName, verifiedBy: activeAdminName })
     });
-    await fetch(`${window.CORE_BACKEND_URL}/registrations/scan`, {
+    await window.coreApiFetch("/registrations/scan", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ qrData: regId, scannerSource: "Gate Verification Override" })
+      body: JSON.stringify({ qrData: regId, volunteerName: activeAdminName, scannerSource: "Gate Verification Override" })
     });
   } catch (err) {
     console.warn("Could not push check-in to CORE backend:", err);
@@ -7792,19 +8144,24 @@ window.verifyAndCheckInFromGate = async function(regId) {
 
 window.markGatePassCheckedIn = async function(regId) {
   const db = FestDB.getData();
-  const reg = (db.registrations || []).find(r => r.id === regId);
+  const activeAdminName = (typeof sessionStorage !== "undefined" && sessionStorage.getItem("arenium_admin_name")) || "ARENIUM 27 Gate Scanner";
+  let reg = (db.registrations || []).find(r => r.id && r.id.toUpperCase() === String(regId).toUpperCase());
+  if (!reg && currentScannedReg && currentScannedReg.id && currentScannedReg.id.toUpperCase() === String(regId).toUpperCase()) {
+    reg = window.upsertLocalRegistration(db, currentScannedReg);
+  }
   if (!reg) return;
 
   reg.status = "Checked In";
   reg.paymentVerified = true;
+  reg.checkedIn = true;
   reg.checkInTime = new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
-  FestDB.saveData(db);
+  FestDB.saveData(db, false);
 
   try {
-    await fetch(`${window.CORE_BACKEND_URL}/registrations/scan`, {
+    await window.coreApiFetch("/registrations/scan", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ qrData: regId, scannerSource: "ARENIUM 27 Gate Scanner" })
+      body: JSON.stringify({ qrData: regId, volunteerName: activeAdminName, scannerSource: "ARENIUM 27 Gate Scanner" })
     });
   } catch (e) {
     console.warn("Could not sync check-in with CORE backend:", e);

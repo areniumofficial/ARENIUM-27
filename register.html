@@ -332,11 +332,11 @@
                         WITH ACCOMMODATION
                       </span>
                       <span id="ext-with-accom-badge" style="font-size: 0.72rem; background: #EDE9FE !important; color: #5B21B6 !important; -webkit-text-fill-color: #5B21B6 !important; border: 1.5px solid #A78BFA !important; padding: 0.2rem 0.65rem; border-radius: 12px; font-weight: 800;">
-                        +₹500 / Person Stay
+                        ₹500 / Person
                       </span>
                     </div>
                     <div style="font-size: 1.55rem; font-weight: 900; color: #6D28D9 !important; -webkit-text-fill-color: #6D28D9 !important; margin: 0.35rem 0;">
-                      Events + Campus Stay
+                      Campus Stay
                     </div>
                     <ul style="margin: 0.45rem 0 1.1rem; padding-left: 1.2rem; font-size: 0.86rem; color: #1E293B !important; -webkit-text-fill-color: #1E293B !important; font-weight: 600; line-height: 1.65;">
                       <li style="color: #1E293B !important; -webkit-text-fill-color: #1E293B !important;">Opens the <strong>Accommodation Box &amp; Team Member Form</strong> first.</li>
@@ -352,10 +352,7 @@
                 <!-- Option 2: Without Accommodation -->
                 <div id="card-ext-without-accom" role="button" tabindex="0" class="fee-tier-card fee-tier-external reg-choice-card" style="background: #FFFFFF !important; border: 1.5px solid #FBCFE8 !important; border-top: 4px solid #DB2777 !important; border-radius: 16px; padding: clamp(1.2rem, 2.5vw, 1.5rem); color: #0F172A !important; box-shadow: 0 4px 16px rgba(219, 39, 119, 0.08); cursor: pointer;">
                   <div>
-                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.5rem;">
-                      <span style="font-size: 0.82rem; color: #BE185D !important; -webkit-text-fill-color: #BE185D !important; font-weight: 900; letter-spacing: 0.5px; text-transform: uppercase;">
-                        WITHOUT ACCOMMODATION
-                      </span>
+                    <div style="display: flex; align-items: center; justify-content: flex-start; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.5rem;">
                       <span style="font-size: 0.72rem; background: #FCE7F3 !important; color: #BE185D !important; -webkit-text-fill-color: #BE185D !important; border: 1.5px solid #F472B6 !important; padding: 0.2rem 0.65rem; border-radius: 12px; font-weight: 800;">
                         Events Only
                       </span>
@@ -1557,7 +1554,7 @@
   <!-- Scripts -->
   <script src="js/xlsx.full.min.js"></script>
   <script src="js/qrcode.min.js"></script>
-  <script src="js/main.js?v=2027_ACCOM_BLACK_TEXT_V66"></script>
+  <script src="js/main.js?v=2027_SCANNER_V71"></script>
   <script>
     // Live Registration Page Controller
     document.addEventListener("DOMContentLoaded", () => {
@@ -3328,7 +3325,7 @@
       if (cardExternalFeeEl) cardExternalFeeEl.textContent = `₹${externalBase}`;
       if (cardExtAccomEl) cardExtAccomEl.textContent = `+₹${accomFeePerPerson}/p`;
       if (extStep2FeeEl) extStep2FeeEl.textContent = `₹${externalBase} / PERSON`;
-      if (extWithAccomBadgeEl) extWithAccomBadgeEl.textContent = `+₹${accomFeePerPerson} / Person Stay`;
+      if (extWithAccomBadgeEl) extWithAccomBadgeEl.textContent = `₹${accomFeePerPerson} / Person`;
       if (extWithoutAccomFeeEl) extWithoutAccomFeeEl.textContent = `₹${externalBase}`;
 
       function syncSectionNumbers(mode) {
@@ -4460,6 +4457,9 @@
 
       // Centralized Dynamic API Bridge between ARENIUM 27 and ARENIUM 27 CORE
       async function fetchFromCore(endpoint, options = {}) {
+        if (typeof window.coreApiFetch === "function") {
+          return window.coreApiFetch(endpoint, options);
+        }
         const isLocal = (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
         const endpoints = isLocal
           ? ["http://localhost:5000/api", "https://arenium-27-core.vercel.app/api"]
@@ -4467,13 +4467,17 @@
 
         let lastErr = null;
         for (const base of endpoints) {
+          const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+          const timer = (controller && base.includes("localhost")) ? setTimeout(() => controller.abort(), 2200) : null;
           try {
             const url = `${base}${endpoint}`;
-            const res = await fetch(url, options);
+            const res = await fetch(url, controller ? { ...options, signal: controller.signal } : options);
+            if (timer) clearTimeout(timer);
             if (res.ok || res.status === 400 || res.status === 403 || res.status === 404) {
               return res;
             }
           } catch (err) {
+            if (timer) clearTimeout(timer);
             lastErr = err;
           }
         }
