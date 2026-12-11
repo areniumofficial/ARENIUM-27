@@ -167,7 +167,7 @@
 
           <!-- Pre-selected Event Notice (when arriving via ?event=... link) -->
           <div id="preselected-event-banner" style="display: none; background: #EFF6FF; border: 1.5px solid #93C5FD; border-left: 5px solid #0284C7; border-radius: 12px; padding: 0.85rem 1.15rem; margin-bottom: 1.5rem; color: #0F172A; font-size: 0.88rem; font-weight: 600;">
-            <strong style="color: #0369A1;">Selected Event:</strong> <span id="preselected-event-name">-</span> &mdash; Choose Internal or External below to continue.
+            <strong id="preselected-event-prefix" style="color: #0369A1;">Selected Event:</strong> <span id="preselected-event-name">-</span> <span id="preselected-event-suffix">&mdash; Choose Internal or External below to continue.</span>
           </div>
 
           <!-- External Portal Notice (Visible if admin set External Mode) -->
@@ -1554,7 +1554,7 @@
   <!-- Scripts -->
   <script src="js/xlsx.full.min.js"></script>
   <script src="js/qrcode.min.js"></script>
-  <script src="js/main.js?v=2027_HD_ASSETS_V79"></script>
+  <script src="js/main.js?v=2027_EVENT_REG_TOGGLE_V80"></script>
   <script>
     // Live Registration Page Controller
     document.addEventListener("DOMContentLoaded", () => {
@@ -1563,7 +1563,7 @@
 
     function initRegisterPage() {
       const db = FestDB.getData();
-      const regConfig = (db.settings && db.settings.registrationConfig) || {
+      let regConfig = (db.settings && db.settings.registrationConfig) || {
         status: "open",
         portalMode: "internal",
         externalUrl: "https://presidencyuniversity.in/arenium27-register",
@@ -1590,22 +1590,38 @@
       const statusText = document.getElementById("reg-status-text");
       const submitBtn = document.getElementById("btn-submit-registration");
 
-      if (regConfig.status === "closed") {
-        if (statusPill) statusPill.className = "register-badge status-closed";
-        if (statusText) statusText.textContent = "REGISTRATIONS ARE CURRENTLY CLOSED";
-        if (submitBtn) {
-          submitBtn.disabled = true;
-          submitBtn.textContent = "REGISTRATIONS CLOSED";
-          submitBtn.style.opacity = "0.5";
-          submitBtn.style.cursor = "not-allowed";
+      function applyGlobalPortalStatus(cfg) {
+        const st = (cfg && cfg.status) || "open";
+        if (st === "closed") {
+          if (statusPill) statusPill.className = "register-badge status-closed";
+          if (statusText) statusText.textContent = "REGISTRATIONS ARE CURRENTLY CLOSED";
+          if (submitBtn) {
+            submitBtn.disabled = true;
+            submitBtn.textContent = "REGISTRATIONS CLOSED";
+            submitBtn.style.opacity = "0.5";
+            submitBtn.style.cursor = "not-allowed";
+          }
+        } else if (st === "spot_only") {
+          if (statusPill) statusPill.className = "register-badge";
+          if (statusText) statusText.textContent = "● ON-SPOT REGISTRATIONS ONLY AT CAMPUS RECEPTION";
+          if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = "SUBMIT REGISTRATION";
+            submitBtn.style.opacity = "";
+            submitBtn.style.cursor = "";
+          }
+        } else {
+          if (statusPill) statusPill.className = "register-badge status-open";
+          if (statusText) statusText.textContent = "● REGISTRATIONS ARE LIVE · 4-5 FEB 2027";
+          if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = "SUBMIT REGISTRATION";
+            submitBtn.style.opacity = "";
+            submitBtn.style.cursor = "";
+          }
         }
-      } else if (regConfig.status === "spot_only") {
-        if (statusPill) statusPill.className = "register-badge";
-        if (statusText) statusText.textContent = "● ON-SPOT REGISTRATIONS ONLY AT CAMPUS RECEPTION";
-      } else {
-        if (statusPill) statusPill.className = "register-badge status-open";
-        if (statusText) statusText.textContent = "● REGISTRATIONS ARE LIVE · 4-5 FEB 2027";
       }
+      applyGlobalPortalStatus(regConfig);
 
       // 2. External Portal Mode Check
       const externalNotice = document.getElementById("external-portal-notice");
@@ -2138,8 +2154,21 @@
       let isProgrammaticSync = false;
       let ev1ManuallyCustomized = false;
 
-      // Merge defaults from catalog
-      const eventsList = (db.events && db.events.length) ? db.events : Object.values(EVENT_CATALOG);
+      // Always read live events list so Cloud Sync updates apply immediately without page reload
+      function getEventsList() {
+        const latestDb = (window.FestDB && typeof FestDB.getData === "function") ? FestDB.getData() : db;
+        return (latestDb && Array.isArray(latestDb.events) && latestDb.events.length)
+          ? latestDb.events
+          : Object.values(EVENT_CATALOG);
+      }
+
+      function isIndividualEventOpen(evOrId) {
+        const list = getEventsList();
+        const ev = (typeof evOrId === "object" && evOrId !== null)
+          ? evOrId
+          : list.find(e => e.id === evOrId || normalizeEventId(e.id) === normalizeEventId(evOrId));
+        return ev ? (ev.registrationOpen !== false) : true;
+      }
 
       let activeScheduleClash = false;
       let activeSquadMismatch = false;
@@ -2671,16 +2700,24 @@
         if (!ev1Select) return;
         const sel1 = ev1Select.value;
         ev1Select.innerHTML = `<option value="">Select your 1st competitive arena...</option>`;
-        eventsList.forEach(ev => {
+        getEventsList().forEach(ev => {
           const normId = normalizeEventId(ev.id);
           const meta = EVENT_CATALOG[normId] || ev;
+          const isOpen = isIndividualEventOpen(ev);
           const opt = document.createElement("option");
           opt.value = ev.id;
-          opt.textContent = `${ev.name} (${meta.category || ev.category}) — ${meta.day || ''} ${meta.time || ''}`;
+          opt.disabled = !isOpen;
+          opt.textContent = isOpen
+            ? `${ev.name} (${meta.category || ev.category}) — ${meta.day || ''} ${meta.time || ''}`
+            : `${ev.name} (${meta.category || ev.category}) — REGISTRATIONS CLOSED`;
           opt.dataset.eventName = ev.name;
-          if (ev.id === sel1 || normId === sel1) opt.selected = true;
+          if (isOpen && (ev.id === sel1 || normId === sel1)) opt.selected = true;
           ev1Select.appendChild(opt);
         });
+        const stillOpen = Array.from(ev1Select.options).some(o => o.value === ev1Select.value && !o.disabled);
+        if (!stillOpen && ev1Select.value !== "") {
+          ev1Select.value = "";
+        }
       }
 
       function populateEvent2Select() {
@@ -2722,7 +2759,7 @@
           ev2Hint.innerHTML = `Showing scheduled <strong>${targetDayLabel}</strong> events for your 2nd arena (Cross-day guarantee: zero time clash). Participation is <strong>100% free</strong>.`;
         }
 
-        const eligibleEvents = eventsList.filter(ev => {
+        const eligibleEvents = getEventsList().filter(ev => {
           const norm = normalizeEventId(ev.id);
           if (norm === norm1 || ev.id === id1) return false;
           return getEventDayNumber(norm) === targetDay;
@@ -2731,17 +2768,21 @@
         eligibleEvents.forEach(ev => {
           const norm = normalizeEventId(ev.id);
           const meta = EVENT_CATALOG[norm] || ev;
+          const isOpen = isIndividualEventOpen(ev);
           const opt = document.createElement("option");
           opt.value = ev.id;
-          opt.textContent = `${ev.name} (${meta.category || ev.category}) — ${meta.day} ${meta.time} · 100% FREE / INCLUDED`;
+          opt.disabled = !isOpen;
+          opt.textContent = isOpen
+            ? `${ev.name} (${meta.category || ev.category}) — ${meta.day} ${meta.time} · 100% FREE / INCLUDED`
+            : `${ev.name} (${meta.category || ev.category}) — REGISTRATIONS CLOSED`;
           opt.dataset.eventName = ev.name;
-          if (ev.id === prevSel2 || norm === prevSel2) {
+          if (isOpen && (ev.id === prevSel2 || norm === prevSel2)) {
             opt.selected = true;
           }
           ev2Select.appendChild(opt);
         });
 
-        const stillValid = Array.from(ev2Select.options).some(o => o.value === ev2Select.value && o.value !== "");
+        const stillValid = Array.from(ev2Select.options).some(o => o.value === ev2Select.value && o.value !== "" && !o.disabled);
         if (!stillValid && ev2Select.value !== "") {
           ev2Select.value = "";
         }
@@ -2759,19 +2800,27 @@
         if (!guestEventSelect) return;
         const prevVal = guestEventSelect.value;
         guestEventSelect.innerHTML = `<option value="">Select your team's registered event...</option>`;
-        eventsList.forEach(ev => {
+        getEventsList().forEach(ev => {
           const normId = normalizeEventId(ev.id);
           const meta = EVENT_CATALOG[normId] || ev;
           const isBio = normId === "biochroma";
+          const isOpen = isIndividualEventOpen(ev);
           const opt = document.createElement("option");
           opt.value = ev.id;
+          opt.disabled = !isOpen;
           opt.dataset.eventName = ev.name;
-          opt.textContent = isBio
-            ? `${ev.name} (${meta.category || ev.category}) — FREE (₹0) · Strictly 1 Attender`
-            : `${ev.name} (${meta.category || ev.category}) — Max 2 Attenders (₹${guestFee} each)`;
-          if (ev.id === prevVal || normId === prevVal) opt.selected = true;
+          opt.textContent = !isOpen
+            ? `${ev.name} (${meta.category || ev.category}) — REGISTRATIONS CLOSED`
+            : (isBio
+              ? `${ev.name} (${meta.category || ev.category}) — FREE (₹0) · Strictly 1 Attender`
+              : `${ev.name} (${meta.category || ev.category}) — Max 2 Attenders (₹${guestFee} each)`);
+          if (isOpen && (ev.id === prevVal || normId === prevVal)) opt.selected = true;
           guestEventSelect.appendChild(opt);
         });
+        const stillOpen = Array.from(guestEventSelect.options).some(o => o.value === guestEventSelect.value && !o.disabled);
+        if (!stillOpen && guestEventSelect.value !== "") {
+          guestEventSelect.value = "";
+        }
       }
 
       function populateEventSelects(populatePrimary = true) {
@@ -3494,24 +3543,47 @@
       const urlParams = new URLSearchParams(window.location.search);
       const queryEvent = urlParams.get("event");
       const queryCategory = (urlParams.get("category") || "").toLowerCase();
-      if (queryEvent) {
-        const resolvedEv = (queryEvent === "technova-27") ? "hackstorm" : queryEvent;
+      const resolvedQueryEv = queryEvent ? ((queryEvent === "technova-27") ? "hackstorm" : queryEvent) : "";
+
+      function syncPreselectedBanner() {
+        if (!resolvedQueryEv || !preselectedEventBanner || !preselectedEventNameEl || queryCategory === "guest") return;
+        const currentEvents = getEventsList();
+        const evMeta = EVENT_CATALOG[normalizeEventId(resolvedQueryEv)] || currentEvents.find(e => e.id === resolvedQueryEv);
+        if (!evMeta) return;
+        const prefixEl = document.getElementById("preselected-event-prefix");
+        const suffixEl = document.getElementById("preselected-event-suffix");
+        const isEvOpen = isIndividualEventOpen(resolvedQueryEv);
+        preselectedEventNameEl.textContent = evMeta.name || resolvedQueryEv;
+        if (isEvOpen) {
+          preselectedEventBanner.style.background = "#EFF6FF";
+          preselectedEventBanner.style.borderColor = "#93C5FD";
+          preselectedEventBanner.style.borderLeftColor = "#0284C7";
+          if (prefixEl) { prefixEl.textContent = "Selected Event:"; prefixEl.style.color = "#0369A1"; }
+          if (suffixEl) suffixEl.innerHTML = "&mdash; Choose Internal or External below to continue.";
+        } else {
+          preselectedEventBanner.style.background = "#FEF2F2";
+          preselectedEventBanner.style.borderColor = "#FECACA";
+          preselectedEventBanner.style.borderLeftColor = "#DC2626";
+          if (prefixEl) { prefixEl.textContent = "Registrations Closed:"; prefixEl.style.color = "#B91C1C"; }
+          if (suffixEl) suffixEl.innerHTML = "&mdash; Registrations for this arena are currently closed. Please choose another open arena below.";
+        }
+        preselectedEventBanner.style.display = "block";
+      }
+
+      if (resolvedQueryEv) {
         if (ev1Select) {
-          ev1Select.value = resolvedEv;
+          ev1Select.value = isIndividualEventOpen(resolvedQueryEv) ? resolvedQueryEv : "";
           populateEvent2Select();
         }
         if (guestEventSelect) {
-          guestEventSelect.value = resolvedEv;
-          if (!guestEventSelect.value) {
-            const matchOpt = Array.from(guestEventSelect.options).find(o => normalizeEventId(o.value) === normalizeEventId(resolvedEv));
-            if (matchOpt) guestEventSelect.value = matchOpt.value;
+          let guestTarget = resolvedQueryEv;
+          if (!Array.from(guestEventSelect.options).some(o => o.value === guestTarget)) {
+            const matchOpt = Array.from(guestEventSelect.options).find(o => normalizeEventId(o.value) === normalizeEventId(resolvedQueryEv));
+            guestTarget = matchOpt ? matchOpt.value : "";
           }
+          guestEventSelect.value = (guestTarget && isIndividualEventOpen(guestTarget)) ? guestTarget : "";
         }
-        const evMeta = EVENT_CATALOG[normalizeEventId(resolvedEv)] || eventsList.find(e => e.id === resolvedEv);
-        if (evMeta && preselectedEventBanner && preselectedEventNameEl && queryCategory !== "guest") {
-          preselectedEventNameEl.textContent = evMeta.name || resolvedEv;
-          preselectedEventBanner.style.display = "block";
-        }
+        syncPreselectedBanner();
       }
 
       initTeamMembers(2);
@@ -4908,7 +4980,10 @@
         form.addEventListener("submit", (e) => {
           e.preventDefault();
 
-          if (regConfig.status === "closed") {
+          const liveSubmitDb = (window.FestDB && typeof FestDB.getData === "function") ? FestDB.getData() : null;
+          const liveSubmitCfg = (liveSubmitDb && liveSubmitDb.settings && liveSubmitDb.settings.registrationConfig) ? liveSubmitDb.settings.registrationConfig : regConfig;
+          regConfig = liveSubmitCfg;
+          if (liveSubmitCfg.status === "closed") {
             alert("Registrations are currently closed by the fest organizers.");
             return;
           }
@@ -4937,6 +5012,29 @@
           
           const ev1Id = isGuest ? "" : (ev1Select ? ev1Select.value : "");
           const ev2Id = isGuest ? "" : (ev2Select ? ev2Select.value : "");
+
+          if (isGuest && guestEventId && !isIndividualEventOpen(guestEventId)) {
+            alert("Registrations for the selected arena are currently closed by the organizers. Please choose another open arena.");
+            populateGuestEventSelect(true);
+            return;
+          }
+
+          if (!isGuest && (!ev1Id || !isIndividualEventOpen(ev1Id))) {
+            alert("Registrations for the selected 1st arena are currently closed by the organizers. Please select an open arena.");
+            populateEventSelects(true);
+            syncParticipationType();
+            syncEvent2ParticipationType();
+            updatePricing();
+            return;
+          }
+
+          if (!isGuest && ev2Id && !isIndividualEventOpen(ev2Id)) {
+            alert("Registrations for the selected 2nd arena are currently closed by the organizers. Please clear or change your 2nd arena.");
+            populateEventSelects(true);
+            syncEvent2ParticipationType();
+            updatePricing();
+            return;
+          }
 
           if (!isGuest && activeScheduleClash) {
             alert("Schedule Clash Detected! Your selected arenas overlap in timing. Please choose a non-conflicting 2nd arena before submitting.");
@@ -5128,8 +5226,9 @@
           let teamMembers = ev1Roster.summary;
           let teamMembersList = [...ev1Roster.membersList];
           if (!isGuest && ev2Id && ev2Roster) {
-            const ev1LabelName = (eventsList.find(e => e.id === ev1Id) || {}).name || ev1Id;
-            const ev2LabelName = (eventsList.find(e => e.id === ev2Id) || {}).name || ev2Id;
+            const liveEvents = getEventsList();
+            const ev1LabelName = (liveEvents.find(e => e.id === ev1Id) || {}).name || ev1Id;
+            const ev2LabelName = (liveEvents.find(e => e.id === ev2Id) || {}).name || ev2Id;
             teamMembers = `[${ev1LabelName}]: ${ev1RegType === "Team" ? ev1Roster.summary : `Solo Lead: ${fullName} (${usn})`} || [${ev2LabelName}]: ${ev2Roster.summary}`;
             const seenCombinedUsn = new Set([usn.toUpperCase(), ...teamMembersList.map(m => (m.usn || "").toUpperCase())]);
             ev2Roster.membersList.forEach(m => {
@@ -5230,7 +5329,7 @@
 
           // Helper to get Event Name
           function getEvName(id) {
-            const found = eventsList.find(e => e.id === id);
+            const found = getEventsList().find(e => e.id === id);
             return found ? found.name : id;
           }
 
@@ -5411,6 +5510,28 @@
           window.resetRegisterForm();
         });
       }
+
+      // Live re-sync when Cloud pull or another browser tab toggles global/per-event registration state
+      function syncRegisterFromLiveDb() {
+        const liveDb = (window.FestDB && typeof FestDB.getData === "function") ? FestDB.getData() : null;
+        if (!liveDb) return;
+        if (liveDb.settings && liveDb.settings.registrationConfig) {
+          regConfig = liveDb.settings.registrationConfig;
+          applyGlobalPortalStatus(regConfig);
+        }
+        populateEventSelects(true);
+        syncPreselectedBanner();
+        syncParticipationType();
+        syncEvent2ParticipationType();
+        updateScheduleAdvisor();
+        updatePricing();
+      }
+      window.addEventListener("arenium_db_change", syncRegisterFromLiveDb);
+      window.addEventListener("storage", (e) => {
+        if (!e.key || (window.FestDB && e.key === FestDB.KEY)) {
+          syncRegisterFromLiveDb();
+        }
+      });
     }
   </script>
 </body>

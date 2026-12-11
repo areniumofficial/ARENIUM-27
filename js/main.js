@@ -1692,6 +1692,17 @@ const FestDB = {
     return this.getMasterRulebookUrl(currentDb);
   },
 
+  isEventRegistrationOpen(evOrId, db) {
+    const currentDb = db || this.getData();
+    const regConfig = (currentDb && currentDb.settings && currentDb.settings.registrationConfig) || {};
+    if (regConfig.status === "closed") return false;
+    const ev = (typeof evOrId === "object" && evOrId !== null)
+      ? evOrId
+      : ((currentDb && Array.isArray(currentDb.events)) ? currentDb.events.find(e => e.id === evOrId) : null);
+    if (!ev) return true;
+    return ev.registrationOpen !== false;
+  },
+
   saveData(data, shouldPushToCloud = true) {
     try {
       this._dirtySinceBoot = true;
@@ -2502,16 +2513,22 @@ function initMovingCardsMarquee(db) {
         .replace(/'/g, "&#039;");
     };
 
+    const globalRegClosed = Boolean(data && data.settings && data.settings.registrationConfig && data.settings.registrationConfig.status === "closed");
+
     const renderCard = (ev) => {
       const tag = formatTag(ev);
       const prize = formatPrize(ev);
       const desc = ev.description || ev.tagline || "";
       const name = ev.name || "Arena Challenge";
       const eventUrl = `events.html#${encodeURIComponent(ev.id || "")}`;
+      const isClosed = globalRegClosed || (ev.registrationOpen === false);
       return `
         <a href="${eventUrl}" class="moving-card-item" aria-label="Explore ${escapeStr(name)}">
           <div>
-            <span class="team-card-tag">${escapeStr(tag)}</span>
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
+              <span class="team-card-tag">${escapeStr(tag)}</span>
+              ${isClosed ? `<span style="font-size: 0.65rem; font-weight: 800; color: #B91C1C; background: #FEE2E2; border: 1px solid #FECACA; padding: 0.14rem 0.45rem; border-radius: 9999px; white-space: nowrap;">REG. CLOSED</span>` : ""}
+            </div>
             <h3 class="event-title">${escapeStr(name)}</h3>
             <p class="event-desc">${escapeStr(desc)}</p>
           </div>
@@ -2548,12 +2565,15 @@ window.initMovingCardsMarquee = initMovingCardsMarquee;
 function initRegistrationButtons(db) {
   try {
     const regConfig = (db.settings && db.settings.registrationConfig) || {};
-    const regUrl = (regConfig.portalMode === "external" && regConfig.externalUrl) ? regConfig.externalUrl : "register.html";
+    const isExternalPortal = Boolean(regConfig.portalMode === "external" && regConfig.externalUrl);
+    const regUrl = isExternalPortal ? regConfig.externalUrl : "register.html";
     const registerButtons = document.querySelectorAll(".btn-register, [data-register-btn]");
     registerButtons.forEach(btn => {
       if (btn.tagName.toLowerCase() === "a") {
-        btn.setAttribute("href", regUrl);
-        if (regUrl.startsWith("http")) {
+        const evIdAttr = btn.getAttribute("data-event-id");
+        const targetHref = (!isExternalPortal && evIdAttr) ? `register.html?event=${encodeURIComponent(evIdAttr)}` : regUrl;
+        btn.setAttribute("href", targetHref);
+        if (targetHref.startsWith("http")) {
           btn.setAttribute("target", "_blank");
           btn.setAttribute("rel", "noopener noreferrer");
         } else {
@@ -3171,11 +3191,18 @@ function initEventsPage(db) {
     if (!mainContainer) return;
 
     mainContainer.innerHTML = "";
-    const regUrl = db.settings.registerUrl || "register.html";
+    const regCfg = (db.settings && db.settings.registrationConfig) || {};
+    const isExternalPortal = Boolean(regCfg.portalMode === "external" && regCfg.externalUrl);
+    const regUrl = isExternalPortal ? regCfg.externalUrl : ((db.settings && db.settings.registerUrl) || "register.html");
+    const globalRegClosed = regCfg.status === "closed";
 
     db.events.forEach(ev => {
       const card = document.createElement("article");
       card.className = "editorial-card event-card reveal-on-scroll is-visible";
+      const isEvClosed = globalRegClosed || (ev.registrationOpen === false);
+      const targetRegUrl = (!isExternalPortal && !regUrl.includes("?"))
+        ? `${regUrl}?event=${encodeURIComponent(ev.id)}`
+        : regUrl;
       
       const dateStr = (ev.date || "").toLowerCase();
       const catLower = (ev.category || "").toLowerCase();
@@ -3224,9 +3251,12 @@ function initEventsPage(db) {
           </span>
         </div>
         <div class="team-card-content" style="padding: 1.5rem; display: flex; flex-direction: column; flex: 1; background: #FFFFFF;">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.4rem; flex-wrap: wrap; margin-bottom: 0.4rem;">
             <span class="team-card-tag" style="margin-bottom: 0;">${ev.category}</span>
-            <span class="event-date-text" style="font-size: 0.78rem; color: #475569 !important; -webkit-text-fill-color: #475569 !important; font-weight: 600;">${ev.date || '4–5 Feb'}</span>
+            <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
+              ${isEvClosed ? `<span style="font-size: 0.66rem; font-weight: 800; color: #B91C1C; background: #FEE2E2; border: 1px solid #FECACA; padding: 0.14rem 0.5rem; border-radius: 9999px; white-space: nowrap;">REG. CLOSED</span>` : ''}
+              <span class="event-date-text" style="font-size: 0.78rem; color: #475569 !important; -webkit-text-fill-color: #475569 !important; font-weight: 600;">${ev.date || '4–5 Feb'}</span>
+            </div>
           </div>
           <h3 class="event-title" style="margin: 0.4rem 0 0.5rem; font-family: 'Playfair Display', Georgia, serif; color: #000000 !important; -webkit-text-fill-color: #000000 !important; font-weight: 700; font-size: 1.35rem; word-break: keep-all; hyphens: none;">${ev.name}</h3>
           <p class="event-desc" style="color: #475569 !important; -webkit-text-fill-color: #475569 !important; font-size: 0.88rem; line-height: 1.55; margin-bottom: 1rem; flex: 1;">${ev.description}</p>
@@ -3237,9 +3267,10 @@ function initEventsPage(db) {
             <button type="button" class="btn-pill-outline open-rulebook-btn" data-event-id="${ev.id}" style="flex: 1; text-align: center; justify-content: center; cursor: pointer; background: transparent;">
               Rulebook
             </button>
-            <a href="${regUrl}" class="btn-pill-solid" style="flex: 1.2; text-align: center; justify-content: center;" data-register-btn>
-              Register
-            </a>
+            ${isEvClosed
+              ? `<button type="button" class="btn-pill-solid" disabled style="flex: 1.2; text-align: center; justify-content: center; background: #E2E8F0 !important; color: #64748B !important; -webkit-text-fill-color: #64748B !important; border: 1.5px solid #CBD5E1 !important; cursor: not-allowed; opacity: 0.9;">Reg. Closed</button>`
+              : `<a href="${targetRegUrl}" class="btn-pill-solid" style="flex: 1.2; text-align: center; justify-content: center;" data-register-btn data-event-id="${ev.id}">Register</a>`
+            }
           </div>
         </div>
       `;
@@ -4116,6 +4147,10 @@ window.openRulebookModal = function(evId) {
 
   const hasEventPdf = !!(ev.rulebookPdf || ev.rulebookUrl);
   const eventPdfTarget = ev.rulebookPdf || ev.rulebookUrl;
+  const isRegClosed = Boolean(
+    (db.settings && db.settings.registrationConfig && db.settings.registrationConfig.status === "closed") ||
+    (ev.registrationOpen === false)
+  );
 
   modal.innerHTML = `
     <div class="admin-modal-content" style="background: #FFFFFF; border: 1.5px solid #E2E8F0; border-radius: 20px; width: 100%; max-width: 680px; max-height: 90vh; overflow-y: auto; padding: 1.8rem; box-shadow: 0 25px 60px rgba(0,0,0,0.25); position: relative; color: #0F172A;">
@@ -4154,6 +4189,12 @@ window.openRulebookModal = function(evId) {
           <div style="font-size: 0.85rem; color: #0F172A; font-weight: 700;">${rb.teamSize || 'Solo / Squad'}</div>
         </div>
       </div>
+
+      ${isRegClosed ? `
+      <div style="margin-bottom: 1.2rem; background: #FEF2F2; border: 1.5px solid #FECACA; border-left: 5px solid #DC2626; border-radius: 10px; padding: 0.7rem 0.9rem; font-size: 0.84rem; color: #991B1B; font-weight: 700;">
+        Registrations for this arena are currently closed by the organizers.
+      </div>
+      ` : ''}
 
       <div style="margin-bottom: 1.2rem;">
         <h4 style="font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.5px; color: #0F172A; font-weight: 800; margin-bottom: 0.4rem;">Overview</h4>
@@ -4232,9 +4273,15 @@ window.openRulebookModal = function(evId) {
           <button type="button" class="btn btn-ghost" onclick="document.getElementById('dynamic-rulebook-modal').style.display='none'" style="font-size: 0.82rem; padding: 0.5rem 1rem;">
             Close
           </button>
+          ${isRegClosed ? `
+          <button type="button" class="btn btn-secondary" disabled style="font-size: 0.82rem; padding: 0.5rem 1.25rem; font-weight: 800; background: #FEF2F2; color: #DC2626; border: 1.5px solid #FECACA; cursor: not-allowed; opacity: 0.9;">
+            Registrations Closed
+          </button>
+          ` : `
           <a href="register.html?event=${encodeURIComponent(ev.id)}" class="btn btn-primary" style="font-size: 0.82rem; padding: 0.5rem 1.4rem; font-weight: 800; text-decoration: none; background: #000000; color: #FFFFFF;">
             Register For Arena ↗
           </a>
+          `}
         </div>
       </div>
     </div>
@@ -4574,6 +4621,18 @@ function renderAdminEvents(db) {
       </div>
     `;
 
+    const isRegOpen = ev.registrationOpen !== false;
+    const regCellHtml = `
+      <div style="display:flex; flex-direction:column; gap:0.35rem; align-items:flex-start;">
+        <span style="display:inline-flex; align-items:center; gap:0.28rem; font-weight:800; font-size:0.72rem; padding:0.2rem 0.6rem; border-radius:9999px; border:1px solid ${isRegOpen ? '#86EFAC' : '#FECACA'}; background:${isRegOpen ? '#DCFCE7' : '#FEE2E2'}; color:${isRegOpen ? '#15803D' : '#B91C1C'};">
+          ${isRegOpen ? '● Open' : '✕ Closed'}
+        </span>
+        <button type="button" class="btn btn-ghost" style="padding:0.22rem 0.55rem; font-size:0.72rem; font-weight:800; cursor:pointer; background:#FFF; border:1px solid ${isRegOpen ? '#FECACA' : '#86EFAC'}; color:${isRegOpen ? '#DC2626' : '#15803D'};" onclick="toggleAdminEventRegistration('${ev.id}', this)" title="Turn ${isRegOpen ? 'OFF' : 'ON'} registrations for ${ev.name}">
+          ${isRegOpen ? 'Turn OFF' : 'Turn ON'}
+        </button>
+      </div>
+    `;
+
     tr.innerHTML = `
       <td><strong>${ev.name}</strong><br><span style="color:var(--text-muted); font-size:0.75rem;">${ev.id}</span></td>
       <td><span class="event-category-badge">${ev.category}</span></td>
@@ -4586,6 +4645,7 @@ function renderAdminEvents(db) {
         </button>
       </td>
       <td>${rbActionsHtml}</td>
+      <td>${regCellHtml}</td>
       <td>
         <button class="btn btn-ghost" style="padding:0.3rem 0.6rem; font-size:0.75rem;" onclick="editAdminEvent('${ev.id}')">Edit Arena</button>
         <button class="btn btn-ghost" style="padding:0.3rem 0.6rem; font-size:0.75rem; color:#0284C7; border-color:#0284C7;" onclick="openAdminEventVenueModal('${ev.id}')">Venue</button>
@@ -4600,6 +4660,34 @@ function renderAdminEvents(db) {
   }
 }
 window.renderAdminEvents = renderAdminEvents;
+
+window.toggleAdminEventRegistration = async function(id, btnEl) {
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = "Saving...";
+  }
+  try {
+    const db = await FestDB.ensureFreshForEdit();
+    const ev = (db.events || []).find(e => e.id === id);
+    if (!ev) return;
+
+    const nextOpen = (ev.registrationOpen === false);
+    ev.registrationOpen = nextOpen;
+
+    await persistAdminSectionUpdate(
+      db,
+      [
+        renderAdminEvents,
+        typeof initEventsPage === "function" ? initEventsPage : null,
+        typeof initMovingCardsMarquee === "function" ? initMovingCardsMarquee : null
+      ],
+      `Registrations for "${ev.name}" are now ${nextOpen ? "OPEN (Active)" : "OFF (Closed)"} and synced to Cloud Atlas!`,
+      `Registrations for "${ev.name}" updated locally.`
+    );
+  } finally {
+    if (btnEl) btnEl.disabled = false;
+  }
+};
 
 window.populateAdminCoordSlotsForEvent = function(selectedId) {
   const db = FestDB.getData();
@@ -5079,6 +5167,10 @@ window.openAdminEditEventModal = function(id) {
     posterEl.value = ev.poster || "";
     window.updateEventPosterPreview(ev.poster || "");
   }
+  const regOpenEl = document.getElementById("edit-event-registration-open");
+  if (regOpenEl) {
+    regOpenEl.value = (ev.registrationOpen === false) ? "closed" : "open";
+  }
 
   // Populate Eligibility, Team Size, Overview, Rounds, Rules & Judging Criteria
   const rb = ev.rulebook || {};
@@ -5224,6 +5316,10 @@ window.saveAdminEditEventModal = async function() {
   if (judgingEl) nextRulebook.judging = judgingEl.value.trim();
 
   const candidateEv = { ...ev, rulebook: nextRulebook };
+  const regOpenEl = document.getElementById("edit-event-registration-open");
+  if (regOpenEl && regOpenEl.value) {
+    candidateEv.registrationOpen = (regOpenEl.value !== "closed");
+  }
   candidateEv.name = name;
   if (cat) candidateEv.category = cat;
   if (prize) candidateEv.prize = prize;
