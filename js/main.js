@@ -120,11 +120,21 @@ window.upsertLocalRegistration = function(db, regRecord) {
 };
 
 // ==========================================================================
-// 1. FESTDB (CENTRAL LOCALSTORAGE STATE ENGINE)
+// 1. FESTDB (CENTRAL STATE ENGINE: IN-MEMORY + INDEXEDDB + QUOTA-SAFE LOCALSTORAGE)
 // ==========================================================================
 const FestDB = {
   STORAGE_KEY: "arenium_fest_db_v9",
   MANUAL_CACHE_KEY: "arenium_reg_manual_cache_v1",
+  LEGACY_STORAGE_KEYS: ["arenium_fest_db_v7"],
+  IDB_NAME: "arenium_fest_idb_v1",
+  IDB_STORE: "fest_state",
+  IDB_KEY: "primary",
+  _memoryCache: null,
+  _idbHydrated: false,
+  _idbHydratePromise: null,
+  _cloudSyncDone: false,
+  _initialPullPromise: null,
+  _pushQueue: Promise.resolve(),
 
   _toAsciiJson(obj) {
     return JSON.stringify(obj).replace(/[^\x00-\x7F]/g, c => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
@@ -139,44 +149,292 @@ const FestDB = {
       registrationManualUrl: s.registrationManualUrl || rc.manualUrl || ""
     };
     window.__areniumRegManualOverride = manualSnapshot;
+    return true;
+  },
+
+  _openIndexedDb() {
+    return new Promise((resolve, reject) => {
+      if (typeof indexedDB === "undefined") {
+        return reject(new Error("IndexedDB unavailable"));
+      }
+      const req = indexedDB.open(this.IDB_NAME, 1);
+      req.onupgradeneeded = (e) => {
+        const idb = e.target.result;
+        if (!idb.objectStoreNames.contains(this.IDB_STORE)) {
+          idb.createObjectStore(this.IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error || new Error("IndexedDB open failed"));
+    });
+  },
+
+  async _readIndexedDb() {
     try {
-      localStorage.setItem(this.MANUAL_CACHE_KEY, this._toAsciiJson(manualSnapshot));
+      const idb = await this._openIndexedDb();
+      return await new Promise((resolve, reject) => {
+        const tx = idb.transaction(this.IDB_STORE, "readonly");
+        const store = tx.objectStore(this.IDB_STORE);
+        const req = store.get(this.IDB_KEY);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+      });
+    } catch (_) {
+      return null;
+    }
+  },
+
+  async _writeIndexedDb(data) {
+    try {
+      const idb = await this._openIndexedDb();
+      const snapshot = this._cloneCleanForIdb(data);
+      await new Promise((resolve, reject) => {
+        const tx = idb.transaction(this.IDB_STORE, "readwrite");
+        const store = tx.objectStore(this.IDB_STORE);
+        const req = store.put(snapshot, this.IDB_KEY);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => reject(tx.error);
+        req.onerror = () => reject(req.error);
+      });
+      this._idbHydrated = true;
       return true;
-    } catch (e) {
+    } catch (_) {
       return false;
     }
   },
 
-  _writeLocalStorageResilient(data) {
-    const s = (data && data.settings) || {};
-    this._persistManualSidecar(s);
+  async _clearIndexedDb() {
     try {
-      localStorage.setItem(this.STORAGE_KEY, this._toAsciiJson(data));
-      try { localStorage.removeItem(this.MANUAL_CACHE_KEY); } catch (_) {}
-      return true;
-    } catch (primaryErr) {
-      try {
-        const slimSettings = { ...(data.settings || {}) };
-        delete slimSettings.registrationManualPdf;
-        delete slimSettings.rulebookPdf;
-        const slimRegs = Array.isArray(data.registrations)
-          ? data.registrations.map(r => {
-              if (!r || !r.paymentScreenshot || r.paymentScreenshot.startsWith("http")) return r;
-              return { ...r, paymentScreenshot: "" };
-            })
-          : [];
-        const slimData = {
-          ...data,
-          settings: slimSettings,
-          registrations: slimRegs
+      const idb = await this._openIndexedDb();
+      await new Promise((resolve) => {
+        const tx = idb.transaction(this.IDB_STORE, "readwrite");
+        tx.objectStore(this.IDB_STORE).delete(this.IDB_KEY);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      });
+    } catch (_) {}
+  },
+
+  _cloneCleanForIdb(data) {
+    try {
+      const copy = JSON.parse(JSON.stringify(data || {}));
+      delete copy.__slimmedAssets;
+      return copy;
+    } catch (_) {
+      return data;
+    }
+  },
+
+  _deduplicateEventsForPayload(events) {
+    if (!Array.isArray(events)) return [];
+    return events.map(ev => {
+      if (!ev || typeof ev !== "object") return ev;
+      const copy = { ...ev };
+      if (Array.isArray(copy.coordinators) && copy.coordinators.length > 0) {
+        const c0 = copy.coordinators[0] || {};
+        // Keep lightweight lead metadata on ev.coordinator without duplicating base64 photo strings
+        copy.coordinator = {
+          name: c0.name || "",
+          role: c0.role || "",
+          phone: c0.phone || "",
+          email: c0.email || "",
+          photo: (c0.photo && !String(c0.photo).startsWith("data:")) ? c0.photo : ""
         };
-        localStorage.setItem(this.STORAGE_KEY, this._toAsciiJson(slimData));
-        return true;
-      } catch (slimErr) {
-        console.error("FestDB Save Exception (even slim fallback):", slimErr, primaryErr);
-        return false;
+      }
+      return copy;
+    });
+  },
+
+  _prepareCloudPayload(data) {
+    const s = data && data.settings ? JSON.parse(JSON.stringify(data.settings)) : {};
+    if (s.registrationConfig && s.registrationManualPdf && s.registrationConfig.manualPdf) {
+      delete s.registrationConfig.manualPdf;
+    }
+    const stripSlimFlags = (arr) => Array.isArray(arr) ? arr.map(item => {
+      if (!item || typeof item !== "object" || (!item._slimmedPhoto && !item._slimmedFile && !item._slimmedSrc)) return item;
+      const copy = { ...item };
+      delete copy._slimmedPhoto;
+      delete copy._slimmedFile;
+      delete copy._slimmedSrc;
+      return copy;
+    }) : arr;
+
+    const cleanEvents = this._deduplicateEventsForPayload(data.events).map(ev => {
+      if (!ev || typeof ev !== "object" || !Array.isArray(ev.coordinators)) return ev;
+      return { ...ev, coordinators: stripSlimFlags(ev.coordinators) };
+    });
+
+    return {
+      _schemaVersion: 2,
+      settings: s,
+      events: cleanEvents,
+      coordinators: stripSlimFlags(data.coordinators),
+      team: stripSlimFlags(data.team),
+      schedule: Array.isArray(data.schedule) ? data.schedule : [],
+      leadership: stripSlimFlags(data.leadership),
+      soisFaculty: stripSlimFlags(data.soisFaculty),
+      winners: Array.isArray(data.winners) ? data.winners : [],
+      sponsors: stripSlimFlags(data.sponsors),
+      gallery: stripSlimFlags(data.gallery),
+      certificates: stripSlimFlags(data.certificates)
+    };
+  },
+
+  _buildLocalStorageTier(data, tierLevel) {
+    const baseSettings = { ...(data.settings || {}) };
+    if (baseSettings.registrationConfig) {
+      baseSettings.registrationConfig = { ...baseSettings.registrationConfig };
+      if (baseSettings.registrationManualPdf && baseSettings.registrationConfig.manualPdf) {
+        delete baseSettings.registrationConfig.manualPdf;
       }
     }
+
+    const baseEvents = this._deduplicateEventsForPayload(data.events);
+    const slimMeta = {};
+
+    if (tierLevel === 0) {
+      return {
+        ...data,
+        settings: baseSettings,
+        events: baseEvents
+      };
+    }
+
+    // Tier 1+: Strip multi-MB PDFs and registration/certificate base64 files (kept in IndexedDB + Cloud)
+    if (baseSettings.registrationManualPdf) {
+      slimMeta.registrationManualPdf = true;
+      delete baseSettings.registrationManualPdf;
+    }
+    if (baseSettings.rulebookPdf) {
+      slimMeta.rulebookPdf = true;
+      delete baseSettings.rulebookPdf;
+    }
+    if (baseSettings.registrationConfig && baseSettings.registrationConfig.manualPdf) {
+      slimMeta.registrationManualPdf = true;
+      delete baseSettings.registrationConfig.manualPdf;
+    }
+
+    const tier1Events = baseEvents.map(ev => {
+      if (!ev || typeof ev !== "object") return ev;
+      const evCopy = { ...ev };
+      if (evCopy.rulebookPdf) {
+        slimMeta.eventRulebooks = true;
+        delete evCopy.rulebookPdf;
+      }
+      if (tierLevel >= 2 && evCopy.poster && String(evCopy.poster).startsWith("data:")) {
+        slimMeta.eventPosters = true;
+        delete evCopy.poster;
+      }
+      if (tierLevel >= 3 && Array.isArray(evCopy.coordinators)) {
+        slimMeta.coordPhotos = true;
+        evCopy.coordinators = evCopy.coordinators.map(c => {
+          if (!c || !c.photo || !String(c.photo).startsWith("data:")) return c;
+          return { ...c, photo: "images/coord-generic.svg", _slimmedPhoto: true };
+        });
+      }
+      return evCopy;
+    });
+
+    const tier1Regs = Array.isArray(data.registrations)
+      ? (tierLevel >= 3 ? data.registrations.slice(0, 25) : data.registrations).map(r => {
+          if (!r || typeof r !== "object") return r;
+          const next = { ...r };
+          if (next.paymentScreenshot && !String(next.paymentScreenshot).startsWith("http")) {
+            next.paymentScreenshot = "";
+          }
+          if (next.accommodationScreenshot && !String(next.accommodationScreenshot).startsWith("http")) {
+            next.accommodationScreenshot = "";
+          }
+          return next;
+        })
+      : [];
+
+    const tier1Certs = Array.isArray(data.certificates)
+      ? data.certificates.map(c => {
+          if (!c || !c.fileUrl || !String(c.fileUrl).startsWith("data:")) return c;
+          slimMeta.certificates = true;
+          return { ...c, fileUrl: "", _slimmedFile: true };
+        })
+      : [];
+
+    const tier2Gallery = (tierLevel >= 2 && Array.isArray(data.gallery))
+      ? data.gallery.map(g => {
+          if (g && g.src && String(g.src).startsWith("data:")) {
+            slimMeta.gallery = true;
+            return { ...g, src: "images/arenium27-poster.jpg", _slimmedSrc: true };
+          }
+          return g;
+        })
+      : data.gallery;
+
+    const tier3Coordinators = (tierLevel >= 3 && Array.isArray(data.coordinators))
+      ? data.coordinators.map(c => {
+          if (c && c.photo && String(c.photo).startsWith("data:")) {
+            slimMeta.coordPhotos = true;
+            return { ...c, photo: "images/coord-generic.svg", _slimmedPhoto: true };
+          }
+          return c;
+        })
+      : data.coordinators;
+
+    const tier3Team = (tierLevel >= 3 && Array.isArray(data.team))
+      ? data.team.map(m => {
+          if (m && m.photo && String(m.photo).startsWith("data:")) {
+            slimMeta.coordPhotos = true;
+            return { ...m, photo: "images/coord-generic.svg", _slimmedPhoto: true };
+          }
+          return m;
+        })
+      : data.team;
+
+    const out = {
+      ...data,
+      settings: baseSettings,
+      events: tier1Events,
+      coordinators: tier3Coordinators,
+      team: tier3Team,
+      gallery: tier2Gallery,
+      registrations: tier1Regs,
+      certificates: tier1Certs
+    };
+    if (Object.keys(slimMeta).length > 0) {
+      out.__slimmedAssets = slimMeta;
+    }
+    return out;
+  },
+
+  _writeLocalStorageResilient(data) {
+    if (!data || typeof data !== "object") return false;
+    const normalized = this._normalizeState(data);
+    this._memoryCache = normalized;
+    this._persistManualSidecar(normalized.settings);
+
+    // Persist full unstripped state asynchronously to IndexedDB (hundreds of MB capacity)
+    if (!normalized.__slimmedAssets) {
+      this._writeIndexedDb(normalized).catch(() => {});
+    }
+
+    // Clear legacy/duplicate keys first so they never consume the 5MB localStorage origin quota
+    try {
+      if (Array.isArray(this.LEGACY_STORAGE_KEYS)) {
+        this.LEGACY_STORAGE_KEYS.forEach(k => { try { localStorage.removeItem(k); } catch (_) {} });
+      }
+      try { localStorage.removeItem(this.MANUAL_CACHE_KEY); } catch (_) {}
+    } catch (_) {}
+
+    let lastErr = null;
+    for (let tier = 0; tier <= 3; tier++) {
+      try {
+        const candidate = this._buildLocalStorageTier(normalized, tier);
+        localStorage.setItem(this.STORAGE_KEY, this._toAsciiJson(candidate));
+        return true;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+
+    console.warn("FestDB localStorage fallback warning (state preserved in memory & IndexedDB):", lastErr);
+    return false;
   },
 
   getDefaults() {
@@ -1097,7 +1355,247 @@ const FestDB = {
     };
   },
 
+  _normalizeCoordinators(list, fallbackList) {
+    const src = (Array.isArray(list) && list.length) ? list : (fallbackList || []);
+    return src.map(c => {
+      let photo = (c && c.photo) ? String(c.photo) : "";
+      if (!photo) {
+        if (c.id === "coord-1") photo = "images/Kaushal.jpeg";
+        else if (c.id === "coord-2") photo = "images/Vimal.png";
+        else if (c.id === "coord-3") photo = "images/Ashlin Siddharth.png";
+        else if (c.id === "coord-4") photo = "images/ABHYAS.png";
+        else if (c.id === "coord-lead") photo = "images/keren-lois-daniel.jpg";
+        else photo = "images/coord-generic.svg";
+      } else if (photo.startsWith("data:") || photo.startsWith("http:") || photo.startsWith("https:") || photo.startsWith("images/")) {
+        // Keep the exact photo set by admin
+      } else {
+        photo = resolveAssetPath(photo, "images/coord-generic.svg");
+      }
+      return {
+        ...c,
+        photo,
+        email: (c && c.email) ? c.email : "Arenium.official@gmail.com",
+        dept: (c && c.dept !== undefined && c.dept !== null) ? c.dept : ""
+      };
+    });
+  },
+
+  _normalizeEvents(list) {
+    if (!Array.isArray(list)) return [];
+    return list.map(ev => {
+      if (!ev || typeof ev !== "object") return ev;
+      const copy = { ...ev };
+      if (!Array.isArray(copy.coordinators) || copy.coordinators.length === 0) {
+        copy.coordinators = copy.coordinator ? [{ ...copy.coordinator }] : [];
+      } else {
+        copy.coordinators = copy.coordinators.map(c => ({ ...c }));
+      }
+      if (copy.coordinators.length > 0) {
+        // Always hydrate ev.coordinator from ev.coordinators[0] in memory
+        copy.coordinator = { ...copy.coordinators[0] };
+      }
+      return copy;
+    });
+  },
+
+  _normalizeState(parsed) {
+    const src = (parsed && typeof parsed === "object") ? parsed : {};
+    const defaults = this.getDefaults();
+    const parsedSettings = (src.settings && typeof src.settings === "object") ? src.settings : {};
+    const regConfig = {
+      ...defaults.settings.registrationConfig,
+      ...(parsedSettings.registrationConfig || {})
+    };
+    if (!regConfig.paymentGatewayUrlInternal) {
+      regConfig.paymentGatewayUrlInternal = regConfig.paymentGatewayUrl || "https://pages.razorpay.com/arenium27-pay";
+    }
+    if (!regConfig.paymentGatewayUrlExternal) {
+      regConfig.paymentGatewayUrlExternal = regConfig.externalUrl || regConfig.paymentGatewayUrl || "https://presidencyuniversity.in/arenium27-register";
+    }
+    if (regConfig.paymentGatewayUrlGuest === undefined) {
+      regConfig.paymentGatewayUrlGuest = parsedSettings.paymentGatewayUrlGuest || defaults.settings.paymentGatewayUrlGuest || "";
+    }
+    if (regConfig.paymentGatewayUrlAccommodation === undefined) {
+      regConfig.paymentGatewayUrlAccommodation = parsedSettings.paymentGatewayUrlAccommodation || defaults.settings.paymentGatewayUrlAccommodation || "";
+    }
+    if (!regConfig.guestFee) {
+      regConfig.guestFee = defaults.settings.registrationConfig.guestFee || 100;
+    }
+    if (!regConfig.accommodationFee) {
+      regConfig.accommodationFee = defaults.settings.registrationConfig.accommodationFee || 500;
+    }
+
+    const settings = {
+      ...defaults.settings,
+      ...parsedSettings,
+      paymentGatewayUrlInternal: regConfig.paymentGatewayUrlInternal,
+      paymentGatewayUrlExternal: regConfig.paymentGatewayUrlExternal,
+      paymentGatewayUrlGuest: regConfig.paymentGatewayUrlGuest,
+      paymentGatewayUrlAccommodation: regConfig.paymentGatewayUrlAccommodation,
+      registrationConfig: regConfig
+    };
+
+    if (!settings.registrationManualPdf && regConfig.manualPdf) {
+      settings.registrationManualPdf = regConfig.manualPdf;
+    }
+    if (settings.registrationConfig && settings.registrationManualPdf && settings.registrationConfig.manualPdf) {
+      delete settings.registrationConfig.manualPdf;
+    }
+
+    const eventsRaw = (() => {
+      if (!Array.isArray(src.events) || !src.events.length) return defaults.events;
+      const hasHackstorm = src.events.some(e => e && (e.id === "hackstorm" || (e.name && e.name.toLowerCase().includes("hackstorm"))));
+      return hasHackstorm ? src.events : defaults.events;
+    })();
+
+    const state = {
+      settings,
+      coordinators: this._normalizeCoordinators(src.coordinators, defaults.coordinators),
+      leadership: (() => {
+        const stored = Array.isArray(src.leadership) && src.leadership.length ? src.leadership : null;
+        if (!stored) return defaults.leadership;
+        const hasStalePlaceholders = stored.some(l =>
+          (l.photo && /leader-(provc|vc|dean|hod|ug)\.(svg|jpg)$/i.test(l.photo)) ||
+          /Dr\. Vidya Shetty|Dr\. C\. Kalaiarasan|Dr\. K\. G\. Mohan/i.test(l.name || "")
+        );
+        const list = hasStalePlaceholders ? defaults.leadership : stored;
+        return list.map(l => ({
+          ...l,
+          photo: resolveAssetPath(l.photo, "images/leader-dean.jpg")
+        }));
+      })(),
+      soisFaculty: Array.isArray(src.soisFaculty) && src.soisFaculty.length ? src.soisFaculty : defaults.soisFaculty,
+      events: this._normalizeEvents(eventsRaw),
+      schedule: (() => {
+        if (!Array.isArray(src.schedule)) return defaults.schedule;
+        if (src._schemaVersion >= 2) return src.schedule;
+        if (!src.schedule.length) return defaults.schedule;
+        const hasHackstorm = src.schedule.some(s => s && s.name && s.name.toLowerCase().includes("hackstorm"));
+        return hasHackstorm ? src.schedule : defaults.schedule;
+      })(),
+      winners: Array.isArray(src.winners) ? src.winners : defaults.winners,
+      sponsors: Array.isArray(src.sponsors) ? src.sponsors : defaults.sponsors,
+      gallery: Array.isArray(src.gallery) ? src.gallery : defaults.gallery,
+      registrations: Array.isArray(src.registrations) ? src.registrations : defaults.registrations,
+      certificates: Array.isArray(src.certificates) ? src.certificates : [],
+      team: (Array.isArray(src.team) && src.team.length) ? src.team : defaults.team
+    };
+
+    if (src._schemaVersion) {
+      state._schemaVersion = src._schemaVersion;
+    }
+
+    if (src.__slimmedAssets) {
+      state.__slimmedAssets = { ...src.__slimmedAssets };
+    }
+
+    return state;
+  },
+
+  _restoreSlimmedFromSource(targetData, source) {
+    if (!targetData || !targetData.__slimmedAssets || !source || typeof source !== "object") return false;
+    const slim = targetData.__slimmedAssets;
+    const ts = targetData.settings || (targetData.settings = {});
+    const ss = source.settings || {};
+    if (slim.registrationManualPdf && !ts.registrationManualPdf && !ts.registrationManualUrl && ss.registrationManualPdf) {
+      ts.registrationManualPdf = ss.registrationManualPdf;
+      ts.registrationManualPdfName = ss.registrationManualPdfName || "";
+    }
+    if (slim.rulebookPdf && !ts.rulebookPdf && ss.rulebookPdf) {
+      ts.rulebookPdf = ss.rulebookPdf;
+      ts.rulebookPdfName = ss.rulebookPdfName || "";
+    }
+    const restoreArrAsset = (tArr, sArr, flag, field) => {
+      if (!Array.isArray(tArr) || !Array.isArray(sArr)) return;
+      tArr.forEach(item => {
+        if (item && item[flag]) {
+          const match = sArr.find(x => x && x.id === item.id);
+          if (match && match[field]) item[field] = match[field];
+          delete item[flag];
+        }
+      });
+    };
+    if (Array.isArray(source.events) && Array.isArray(targetData.events)) {
+      targetData.events.forEach(ev => {
+        const sev = source.events.find(x => x && x.id === ev.id);
+        if (!sev) return;
+        if (slim.eventRulebooks && !ev.rulebookPdf && sev.rulebookPdf) {
+          ev.rulebookPdf = sev.rulebookPdf;
+          ev.rulebookPdfName = sev.rulebookPdfName || "";
+        }
+        if (slim.eventPosters && (!ev.poster || !String(ev.poster).startsWith("data:")) && sev.poster) {
+          ev.poster = sev.poster;
+        }
+        if (slim.coordPhotos && Array.isArray(ev.coordinators) && Array.isArray(sev.coordinators)) {
+          ev.coordinators.forEach((c, idx) => {
+            if (c && c._slimmedPhoto) {
+              const sc = sev.coordinators.find(x => x && x.id && x.id === c.id) || sev.coordinators[idx];
+              if (sc && sc.photo) c.photo = sc.photo;
+              delete c._slimmedPhoto;
+            }
+          });
+          if (ev.coordinators.length > 0) ev.coordinator = { ...ev.coordinators[0] };
+        }
+      });
+    }
+    if (slim.coordPhotos) {
+      restoreArrAsset(targetData.coordinators, source.coordinators, "_slimmedPhoto", "photo");
+      restoreArrAsset(targetData.team, source.team, "_slimmedPhoto", "photo");
+    }
+    if (slim.certificates) restoreArrAsset(targetData.certificates, source.certificates, "_slimmedFile", "fileUrl");
+    if (slim.gallery) restoreArrAsset(targetData.gallery, source.gallery, "_slimmedSrc", "src");
+    delete targetData.__slimmedAssets;
+    return true;
+  },
+
+  async hydrateFromIndexedDB() {
+    if (this._idbHydrated) return this._memoryCache;
+    if (this._idbHydratePromise) return this._idbHydratePromise;
+
+    this._idbHydratePromise = (async () => {
+      try {
+        const idbRaw = await this._readIndexedDb();
+        if (idbRaw && typeof idbRaw === "object") {
+          const idbState = this._normalizeState(idbRaw);
+          delete idbState.__slimmedAssets;
+          if (!this._dirtySinceBoot && !this._cloudPulled) {
+            const hadSlim = Boolean(this._memoryCache && this._memoryCache.__slimmedAssets);
+            this._memoryCache = idbState;
+            this._persistManualSidecar(idbState.settings);
+            if (hadSlim) {
+              window.dispatchEvent(new CustomEvent("arenium_db_change", { detail: idbState }));
+            }
+          } else if (this._memoryCache && this._memoryCache.__slimmedAssets) {
+            this._restoreSlimmedFromSource(this._memoryCache, idbState);
+            this._persistManualSidecar(this._memoryCache.settings);
+          }
+        }
+      } catch (_) {}
+      this._idbHydrated = true;
+      return this._memoryCache;
+    })();
+
+    return this._idbHydratePromise;
+  },
+
+  async ensureFreshForEdit(timeoutMs = 2500) {
+    try { await this.hydrateFromIndexedDB(); } catch (_) {}
+    if (!this._cloudSyncDone && this._initialPullPromise) {
+      try {
+        await Promise.race([
+          this._initialPullPromise,
+          new Promise(resolve => setTimeout(resolve, timeoutMs))
+        ]);
+      } catch (_) {}
+    }
+    return this.getData();
+  },
+
   getData() {
+    if (this._memoryCache) {
+      return this._memoryCache;
+    }
+
     try {
       let raw = localStorage.getItem(this.STORAGE_KEY);
       if (!raw && localStorage.getItem("arenium_fest_db_v7")) {
@@ -1105,100 +1603,9 @@ const FestDB = {
       }
       if (raw) {
         const parsed = JSON.parse(raw);
-        const defaults = this.getDefaults();
-        const regConfig = {
-          ...defaults.settings.registrationConfig,
-          ...((parsed.settings && parsed.settings.registrationConfig) || {})
-        };
-        if (!regConfig.paymentGatewayUrlInternal) {
-          regConfig.paymentGatewayUrlInternal = regConfig.paymentGatewayUrl || "https://pages.razorpay.com/arenium27-pay";
-        }
-        if (!regConfig.paymentGatewayUrlExternal) {
-          regConfig.paymentGatewayUrlExternal = regConfig.externalUrl || regConfig.paymentGatewayUrl || "https://presidencyuniversity.in/arenium27-register";
-        }
-        if (regConfig.paymentGatewayUrlGuest === undefined) {
-          regConfig.paymentGatewayUrlGuest = (parsed.settings && parsed.settings.paymentGatewayUrlGuest) || defaults.settings.paymentGatewayUrlGuest || "";
-        }
-        if (regConfig.paymentGatewayUrlAccommodation === undefined) {
-          regConfig.paymentGatewayUrlAccommodation = (parsed.settings && parsed.settings.paymentGatewayUrlAccommodation) || defaults.settings.paymentGatewayUrlAccommodation || "";
-        }
-        if (!regConfig.guestFee) {
-          regConfig.guestFee = defaults.settings.registrationConfig.guestFee || 100;
-        }
-        if (!regConfig.accommodationFee) {
-          regConfig.accommodationFee = defaults.settings.registrationConfig.accommodationFee || 500;
-        }
+        const state = this._normalizeState(parsed);
 
-        const state = {
-          settings: {
-            ...defaults.settings,
-            ...(parsed.settings || {}),
-            paymentGatewayUrlInternal: regConfig.paymentGatewayUrlInternal,
-            paymentGatewayUrlExternal: regConfig.paymentGatewayUrlExternal,
-            paymentGatewayUrlGuest: regConfig.paymentGatewayUrlGuest,
-            paymentGatewayUrlAccommodation: regConfig.paymentGatewayUrlAccommodation,
-            registrationConfig: regConfig
-          },
-          coordinators: (() => {
-            const list = (parsed.coordinators && parsed.coordinators.length) ? parsed.coordinators : defaults.coordinators;
-            return list.map(c => {
-              let photo = c.photo || "";
-              if (!photo) {
-                if (c.id === "coord-1") photo = "images/Kaushal.jpeg";
-                else if (c.id === "coord-2") photo = "images/Vimal.png";
-                else if (c.id === "coord-3") photo = "images/Ashlin Siddharth.png";
-                else if (c.id === "coord-4") photo = "images/ABHYAS.png";
-                else if (c.id === "coord-lead") photo = "images/keren-lois-daniel.jpg";
-                else photo = "images/coord-generic.svg";
-              } else if (photo.startsWith("data:") || photo.startsWith("http:") || photo.startsWith("https:") || photo.startsWith("images/")) {
-                // Keep the exact photo set by admin
-              } else {
-                photo = resolveAssetPath(photo, "images/coord-generic.svg");
-              }
-
-              const email = c.email || "Arenium.official@gmail.com";
-
-              return {
-                ...c,
-                photo,
-                email,
-                dept: (c.dept !== undefined && c.dept !== null) ? c.dept : ""
-              };
-            });
-          })(),
-          leadership: (() => {
-            const stored = parsed.leadership && parsed.leadership.length ? parsed.leadership : null;
-            if (!stored) return defaults.leadership;
-            const hasStalePlaceholders = stored.some(l =>
-              (l.photo && /leader-(provc|vc|dean|hod|ug)\.(svg|jpg)$/i.test(l.photo)) ||
-              /Dr\. Vidya Shetty|Dr\. C\. Kalaiarasan|Dr\. K\. G\. Mohan/i.test(l.name || "")
-            );
-            const list = hasStalePlaceholders ? defaults.leadership : stored;
-            return list.map(l => ({
-              ...l,
-              photo: resolveAssetPath(l.photo, "images/leader-dean.jpg")
-            }));
-          })(),
-          soisFaculty: parsed.soisFaculty && parsed.soisFaculty.length ? parsed.soisFaculty : defaults.soisFaculty,
-          events: (() => {
-            if (!parsed.events || !parsed.events.length) return defaults.events;
-            const hasHackstorm = parsed.events.some(e => e.id === "hackstorm" || (e.name && e.name.toLowerCase().includes("hackstorm")));
-            return hasHackstorm ? parsed.events : defaults.events;
-          })(),
-          schedule: (() => {
-            if (!parsed.schedule || !parsed.schedule.length) return defaults.schedule;
-            const hasHackstorm = parsed.schedule.some(s => s.name && s.name.toLowerCase().includes("hackstorm"));
-            return hasHackstorm ? parsed.schedule : defaults.schedule;
-          })(),
-          winners: parsed.winners && parsed.winners.length ? parsed.winners : defaults.winners,
-          sponsors: parsed.sponsors && parsed.sponsors.length ? parsed.sponsors : defaults.sponsors,
-          gallery: parsed.gallery && parsed.gallery.length ? parsed.gallery : defaults.gallery,
-          registrations: (parsed.registrations && Array.isArray(parsed.registrations)) ? parsed.registrations : defaults.registrations,
-          certificates: (parsed.certificates && Array.isArray(parsed.certificates) && parsed.certificates.length) ? parsed.certificates : defaults.certificates,
-          team: (parsed.team && Array.isArray(parsed.team) && parsed.team.length) ? parsed.team : defaults.team
-        };
-
-        // Overlay dedicated manual sidecar cache / in-memory override if main storage used slim fallback
+        // Overlay legacy sidecar cache / in-memory override if main storage used slim fallback
         let manualOverlay = null;
         try {
           const rawSidecar = localStorage.getItem(this.MANUAL_CACHE_KEY);
@@ -1208,46 +1615,28 @@ const FestDB = {
           manualOverlay = { ...(manualOverlay || {}), ...window.__areniumRegManualOverride };
         }
         if (manualOverlay) {
-          if (manualOverlay.registrationManualPdf !== undefined) {
+          if (manualOverlay.registrationManualPdf !== undefined && manualOverlay.registrationManualPdf) {
             state.settings.registrationManualPdf = manualOverlay.registrationManualPdf;
           }
-          if (manualOverlay.registrationManualPdfName !== undefined) {
+          if (manualOverlay.registrationManualPdfName !== undefined && manualOverlay.registrationManualPdfName) {
             state.settings.registrationManualPdfName = manualOverlay.registrationManualPdfName;
           }
-          if (manualOverlay.registrationManualUrl !== undefined) {
+          if (manualOverlay.registrationManualUrl !== undefined && manualOverlay.registrationManualUrl) {
             state.settings.registrationManualUrl = manualOverlay.registrationManualUrl;
             state.settings.registrationConfig.manualUrl = manualOverlay.registrationManualUrl;
           }
         }
 
-        // Normalize coordinators array on all events for multi-coordinator support
-        if (Array.isArray(state.events)) {
-          state.events.forEach(ev => {
-            if (!Array.isArray(ev.coordinators) || ev.coordinators.length === 0) {
-              ev.coordinators = ev.coordinator ? [ev.coordinator] : [];
-            }
-            if (!ev.coordinator && ev.coordinators.length > 0) {
-              ev.coordinator = ev.coordinators[0];
-            }
-          });
-        }
+        this._memoryCache = state;
         return state;
       }
     } catch (e) {
       console.error("FestDB Read Exception:", e);
     }
-    const def = this.getDefaults();
-    if (Array.isArray(def.events)) {
-      def.events.forEach(ev => {
-        if (!Array.isArray(ev.coordinators) || ev.coordinators.length === 0) {
-          ev.coordinators = ev.coordinator ? [ev.coordinator] : [];
-        }
-        if (!ev.coordinator && ev.coordinators.length > 0) {
-          ev.coordinator = ev.coordinators[0];
-        }
-      });
-    }
-    return def;
+
+    const defState = this._normalizeState(this.getDefaults());
+    this._memoryCache = defState;
+    return defState;
   },
 
   getMasterRulebookUrl(db) {
@@ -1293,10 +1682,14 @@ const FestDB = {
 
   saveData(data, shouldPushToCloud = true) {
     try {
+      this._dirtySinceBoot = true;
+      if (data && typeof data === "object") {
+        data._schemaVersion = 2;
+      }
       const savedOk = this._writeLocalStorageResilient(data);
-      window.dispatchEvent(new CustomEvent("arenium_db_change", { detail: data }));
+      window.dispatchEvent(new CustomEvent("arenium_db_change", { detail: this._memoryCache || data }));
       if (shouldPushToCloud !== false) {
-        this.pushToCloud(data).catch(() => {});
+        this.pushToCloud(this._memoryCache || data).catch(() => {});
       }
       return savedOk;
     } catch (e) {
@@ -1305,18 +1698,45 @@ const FestDB = {
     }
   },
 
-  async pushToCloud(data) {
+  pushToCloud(data) {
+    const runPush = () => this._pushToCloudImpl(data);
+    const queued = this._pushQueue.then(runPush, runPush);
+    this._pushQueue = queued.catch(() => {});
+    return queued;
+  },
+
+  async _pushToCloudImpl(data) {
     try {
-      const payload = {
-        settings: data.settings,
-        events: data.events,
-        coordinators: data.coordinators,
-        team: data.team
-      };
+      let targetData = data || this.getData();
+      if (targetData && targetData.__slimmedAssets) {
+        await this.hydrateFromIndexedDB();
+        targetData = this._memoryCache || targetData;
+      }
+
+      // Guard: if localStorage was slimmed and IndexedDB didn't have heavy PDFs/posters yet, restore them from cloud before pushing
+      if (targetData && targetData.__slimmedAssets) {
+        try {
+          const checkRes = await window.coreApiFetch(`/fest-config?_t=${Date.now()}`, { cache: "no-store" });
+          if (checkRes.ok) {
+            const checkJson = await checkRes.json();
+            const cc = checkJson && checkJson.festConfig;
+            if (cc && this._restoreSlimmedFromSource(targetData, cc)) {
+              this._writeLocalStorageResilient(targetData);
+            }
+          }
+        } catch (_) {}
+      }
+
+      const payload = this._prepareCloudPayload(targetData);
+      const bodyStr = JSON.stringify({ festConfig: payload });
+      if (bodyStr.length > 4.45 * 1024 * 1024) {
+        throw new Error(`Configuration payload (${(bodyStr.length / (1024 * 1024)).toFixed(2)}MB) exceeds Cloud API's 4.5MB limit. Replace large embedded PDFs/posters with Google Drive links or smaller images.`);
+      }
+
       const res = await window.coreApiFetch("/fest-config", {
         method: "POST",
         headers: { "Content-Type": "application/json", "Cache-Control": "no-cache" },
-        body: JSON.stringify({ festConfig: payload })
+        body: bodyStr
       });
       if (!res.ok) {
         if (res.status === 413) {
@@ -1346,12 +1766,19 @@ const FestDB = {
 
   async pullFromCloud() {
     try {
+      try { await this._pushQueue; } catch (_) {}
       const url = `/fest-config?_t=${Date.now()}`;
-      const res = await window.coreApiFetch(url, {
-        cache: "no-store",
-        headers: { "Cache-Control": "no-cache", "Pragma": "no-cache" }
-      });
-      if (!res.ok) return null;
+      const [_, res] = await Promise.all([
+        this.hydrateFromIndexedDB(),
+        window.coreApiFetch(url, {
+          cache: "no-store",
+          headers: { "Cache-Control": "no-cache", "Pragma": "no-cache" }
+        })
+      ]);
+      if (!res.ok) {
+        this._cloudSyncDone = true;
+        return null;
+      }
       const json = await res.json();
       if (json && json.success && json.festConfig) {
         const localData = this.getData();
@@ -1360,13 +1787,17 @@ const FestDB = {
 
         // Settings diff check (preserve nested registrationConfig fields across partial updates)
         if (cloudConfig.settings) {
-          const mergedSettings = Object.assign({}, localData.settings || {}, cloudConfig.settings);
-          if ((localData.settings && localData.settings.registrationConfig) || cloudConfig.settings.registrationConfig) {
+          const cloudSettingsCopy = { ...cloudConfig.settings };
+          const mergedSettings = Object.assign({}, localData.settings || {}, cloudSettingsCopy);
+          if ((localData.settings && localData.settings.registrationConfig) || cloudSettingsCopy.registrationConfig) {
             mergedSettings.registrationConfig = Object.assign(
               {},
               (localData.settings && localData.settings.registrationConfig) || {},
-              cloudConfig.settings.registrationConfig || {}
+              cloudSettingsCopy.registrationConfig || {}
             );
+          }
+          if (mergedSettings.registrationManualPdf && mergedSettings.registrationConfig && mergedSettings.registrationConfig.manualPdf) {
+            delete mergedSettings.registrationConfig.manualPdf;
           }
           const s1 = JSON.stringify(localData.settings || {});
           const s2 = JSON.stringify(mergedSettings);
@@ -1382,20 +1813,22 @@ const FestDB = {
           cloudConfig.events.some(e => e.id === "hackstorm");
 
         if (isModernEvents) {
-          const e1 = JSON.stringify(localData.events || []);
-          const e2 = JSON.stringify(cloudConfig.events);
+          const normalizedCloudEvents = this._normalizeEvents(cloudConfig.events);
+          const e1 = JSON.stringify(this._normalizeEvents(localData.events || []));
+          const e2 = JSON.stringify(normalizedCloudEvents);
           if (e1 !== e2) {
-            localData.events = cloudConfig.events;
+            localData.events = normalizedCloudEvents;
             changed = true;
           }
         }
 
         // Coordinators diff check
         if (Array.isArray(cloudConfig.coordinators) && cloudConfig.coordinators.length > 0) {
+          const normalizedCloudCoords = this._normalizeCoordinators(cloudConfig.coordinators, this.getDefaults().coordinators);
           const c1 = JSON.stringify(localData.coordinators || []);
-          const c2 = JSON.stringify(cloudConfig.coordinators);
+          const c2 = JSON.stringify(normalizedCloudCoords);
           if (c1 !== c2) {
-            localData.coordinators = cloudConfig.coordinators;
+            localData.coordinators = normalizedCloudCoords;
             changed = true;
           }
         }
@@ -1410,25 +1843,119 @@ const FestDB = {
           }
         }
 
-        if (changed) {
-          this._writeLocalStorageResilient(localData);
-          window.dispatchEvent(new CustomEvent("arenium_db_change", { detail: localData }));
-          console.log("[FestDB] Synced new changes from Cloud MongoDB Atlas successfully across devices.");
-          return localData;
+        // Schedule diff check
+        const canAcceptSchedule = Array.isArray(cloudConfig.schedule) && (
+          cloudConfig._schemaVersion >= 2 ||
+          (cloudConfig.schedule.length > 0 && cloudConfig.schedule.some(s => s && s.name && s.name.toLowerCase().includes("hackstorm")))
+        );
+        if (canAcceptSchedule) {
+          const sch1 = JSON.stringify(localData.schedule || []);
+          const sch2 = JSON.stringify(cloudConfig.schedule);
+          if (sch1 !== sch2) {
+            localData.schedule = cloudConfig.schedule;
+            changed = true;
+          }
         }
-        // Even if main diff matched, ensure manual sidecar / in-memory UI is synced cleanly
-        this._persistManualSidecar(localData.settings);
+
+        // Leadership diff check
+        if (Array.isArray(cloudConfig.leadership) && cloudConfig.leadership.length > 0) {
+          const hasStalePlaceholders = cloudConfig.leadership.some(l =>
+            (l.photo && /leader-(provc|vc|dean|hod|ug)\.(svg|jpg)$/i.test(l.photo)) ||
+            /Dr\. Vidya Shetty|Dr\. C\. Kalaiarasan|Dr\. K\. G\. Mohan/i.test(l.name || "")
+          );
+          if (!hasStalePlaceholders) {
+            const normalizedLeadership = cloudConfig.leadership.map(l => ({
+              ...l,
+              photo: resolveAssetPath(l.photo, "images/leader-dean.jpg")
+            }));
+            const l1 = JSON.stringify(localData.leadership || []);
+            const l2 = JSON.stringify(normalizedLeadership);
+            if (l1 !== l2) {
+              localData.leadership = normalizedLeadership;
+              changed = true;
+            }
+          }
+        }
+
+        // SOIS Faculty diff check
+        if (Array.isArray(cloudConfig.soisFaculty) && cloudConfig.soisFaculty.length > 0) {
+          const f1 = JSON.stringify(localData.soisFaculty || []);
+          const f2 = JSON.stringify(cloudConfig.soisFaculty);
+          if (f1 !== f2) {
+            localData.soisFaculty = cloudConfig.soisFaculty;
+            changed = true;
+          }
+        }
+
+        // Array-replaceable sections (preserve explicit empty deletions from Cloud)
+        ["winners", "sponsors", "gallery", "certificates"].forEach(key => {
+          if (Array.isArray(cloudConfig[key])) {
+            const v1 = JSON.stringify(localData[key] || []);
+            const v2 = JSON.stringify(cloudConfig[key]);
+            if (v1 !== v2) {
+              localData[key] = cloudConfig[key];
+              changed = true;
+            }
+          }
+        });
+
+        if (cloudConfig._schemaVersion) {
+          localData._schemaVersion = cloudConfig._schemaVersion;
+        }
+
+        this._cloudPulled = true;
+        this._cloudSyncDone = true;
+
+        if (changed) {
+          delete localData.__slimmedAssets;
+          this._writeLocalStorageResilient(localData);
+          window.dispatchEvent(new CustomEvent("arenium_db_change", { detail: this._memoryCache || localData }));
+          console.log("[FestDB] Synced new changes from Cloud MongoDB Atlas successfully across devices.");
+          return this._memoryCache || localData;
+        }
+        // Even if main diff matched, migrate any legacy/duplicate keys and warm IndexedDB
+        const hasLegacyOrSidecar = (() => {
+          try {
+            return Boolean(
+              !localStorage.getItem(this.STORAGE_KEY) ||
+              localStorage.getItem(this.MANUAL_CACHE_KEY) ||
+              (Array.isArray(this.LEGACY_STORAGE_KEYS) && this.LEGACY_STORAGE_KEYS.some(k => localStorage.getItem(k)))
+            );
+          } catch (_) {
+            return false;
+          }
+        })();
+        if (hasLegacyOrSidecar) {
+          this._writeLocalStorageResilient(localData);
+        } else {
+          this._persistManualSidecar(localData.settings);
+          this._writeIndexedDb(localData).catch(() => {});
+        }
         return null;
       }
+      this._cloudSyncDone = true;
     } catch (err) {
+      this._cloudSyncDone = true;
       console.warn("[FestDB] Cloud pull warning:", err);
     }
     return null;
   },
 
   resetDefaults() {
-    localStorage.removeItem(this.STORAGE_KEY);
-    return this.getDefaults();
+    this._memoryCache = null;
+    this._dirtySinceBoot = false;
+    window.__areniumRegManualOverride = null;
+    try { localStorage.removeItem(this.STORAGE_KEY); } catch (_) {}
+    try { localStorage.removeItem(this.MANUAL_CACHE_KEY); } catch (_) {}
+    try {
+      if (Array.isArray(this.LEGACY_STORAGE_KEYS)) {
+        this.LEGACY_STORAGE_KEYS.forEach(k => { try { localStorage.removeItem(k); } catch (_) {} });
+      }
+    } catch (_) {}
+    this._clearIndexedDb().catch(() => {});
+    const def = this._normalizeState(this.getDefaults());
+    this._memoryCache = def;
+    return def;
   }
 };
 window.FestDB = FestDB;
@@ -1557,36 +2084,57 @@ document.addEventListener("DOMContentLoaded", () => {
   initAdminPanel();
   initSiteVisitCounter();
 
+  const refreshAllAreniumViews = (updatedDb) => {
+    const targetDb = updatedDb || FestDB.getData();
+    if (typeof initMovingTicker === "function") initMovingTicker(targetDb);
+    if (typeof initEventsPage === "function") initEventsPage(targetDb);
+    if (typeof initMovingCardsMarquee === "function") initMovingCardsMarquee(targetDb);
+    if (typeof initSchedulePage === "function") initSchedulePage(targetDb);
+    if (typeof initWinnersPage === "function") initWinnersPage(targetDb);
+    if (typeof initRegistrationButtons === "function") initRegistrationButtons(targetDb);
+    if (typeof initTeamSections === "function") initTeamSections(targetDb);
+    if (typeof initOurTeamPage === "function") initOurTeamPage(targetDb);
+    if (typeof initGalleryPage === "function") initGalleryPage(targetDb);
+    if (typeof initSponsorsPage === "function") initSponsorsPage(targetDb);
+    if (typeof initCertificateSearch === "function") initCertificateSearch(targetDb);
+    if (typeof renderAdminEvents === "function") renderAdminEvents(targetDb);
+    if (typeof renderAdminOverview === "function") renderAdminOverview(targetDb);
+    if (typeof renderAdminRegistrations === "function") renderAdminRegistrations(targetDb);
+    if (typeof renderMasterRulebookStatus === "function") renderMasterRulebookStatus(targetDb);
+    if (typeof renderRegistrationManualStatus === "function") renderRegistrationManualStatus(targetDb);
+    if (typeof renderAdminSchedule === "function") renderAdminSchedule(targetDb);
+    if (typeof renderAdminCoordinators === "function") renderAdminCoordinators(targetDb);
+    if (typeof renderAdminLeadership === "function") renderAdminLeadership(targetDb);
+    if (typeof renderAdminTeam === "function") renderAdminTeam(targetDb);
+    if (typeof renderAdminAnnouncements === "function") renderAdminAnnouncements(targetDb);
+    if (typeof renderAdminWinners === "function") renderAdminWinners(targetDb);
+    if (typeof renderAdminCertificates === "function") renderAdminCertificates(targetDb);
+    if (typeof renderAdminSponsors === "function") renderAdminSponsors(targetDb);
+    if (typeof renderAdminGallery === "function") renderAdminGallery(targetDb);
+    if (typeof renderAdminSettings === "function") renderAdminSettings(targetDb);
+    if (typeof syncGlobalRulebookLinks === "function") syncGlobalRulebookLinks(targetDb);
+    if (typeof syncRegistrationManualLinks === "function") syncRegistrationManualLinks(targetDb);
+  };
+
+  FestDB.hydrateFromIndexedDB().catch(() => {});
+
   // Automatic real-time Cloud Sync from MongoDB Atlas on all devices
   const syncFromCloudLive = () => FestDB.pullFromCloud().then(cloudDb => {
     if (cloudDb) {
-      if (typeof initEventsPage === "function") initEventsPage(cloudDb);
-      if (typeof initMovingCardsMarquee === "function") initMovingCardsMarquee(cloudDb);
-      if (typeof initSchedulePage === "function") initSchedulePage(cloudDb);
-      if (typeof renderAdminEvents === "function") renderAdminEvents(cloudDb);
-      if (typeof renderAdminOverview === "function") renderAdminOverview(cloudDb);
-      if (typeof renderAdminRegistrations === "function") renderAdminRegistrations(cloudDb);
-      if (typeof renderRegistrationManualStatus === "function") renderRegistrationManualStatus(cloudDb);
-      if (typeof initRegistrationButtons === "function") initRegistrationButtons(cloudDb);
-      if (typeof initTeamSections === "function") initTeamSections(cloudDb);
-      if (typeof initOurTeamPage === "function") initOurTeamPage(cloudDb);
-      if (typeof renderAdminCoordinators === "function") renderAdminCoordinators(cloudDb);
-      if (typeof renderAdminLeadership === "function") renderAdminLeadership(cloudDb);
-      if (typeof renderAdminTeam === "function") renderAdminTeam(cloudDb);
-      if (typeof syncGlobalRulebookLinks === "function") syncGlobalRulebookLinks(cloudDb);
-      if (typeof syncRegistrationManualLinks === "function") syncRegistrationManualLinks(cloudDb);
+      refreshAllAreniumViews(cloudDb);
     } else if (typeof syncRegistrationManualLinks === "function") {
       syncRegistrationManualLinks(FestDB.getData());
     }
-  }).catch(() => {});
-  syncFromCloudLive();
+    return cloudDb;
+  }).catch(() => null);
+  FestDB._initialPullPromise = syncFromCloudLive();
 
-  // Re-sync Registration Manual when switching back to an open register.html tab
-  if (document.getElementById("reg-manual-banner")) {
+  // Re-sync live Cloud changes when returning to an open public page tab (skip admin portal to avoid resetting unsaved inputs)
+  if (!document.getElementById("admin-main-interface")) {
     let lastFocusSyncAt = 0;
     const onTabActiveSync = () => {
       const now = Date.now();
-      if (now - lastFocusSyncAt < 5000) return;
+      if (now - lastFocusSyncAt < 8000) return;
       lastFocusSyncAt = now;
       syncFromCloudLive();
     };
@@ -1600,34 +2148,18 @@ document.addEventListener("DOMContentLoaded", () => {
   window.addEventListener("storage", (e) => {
     if (e.key === FestDB.STORAGE_KEY && e.newValue) {
       try {
+        FestDB._memoryCache = null;
+        FestDB._idbHydrated = false;
+        FestDB._idbHydratePromise = null;
         const updated = FestDB.getData();
-        if (typeof initTeamSections === "function") initTeamSections(updated);
-        if (typeof initOurTeamPage === "function") initOurTeamPage(updated);
-        if (typeof initEventsPage === "function") initEventsPage(updated);
-        if (typeof initMovingCardsMarquee === "function") initMovingCardsMarquee(updated);
-        if (typeof initSchedulePage === "function") initSchedulePage(updated);
-        if (typeof renderAdminCoordinators === "function") renderAdminCoordinators(updated);
-        if (typeof renderAdminEvents === "function") renderAdminEvents(updated);
-        if (typeof renderAdminRegistrations === "function") renderAdminRegistrations(updated);
-        if (typeof renderRegistrationManualStatus === "function") renderRegistrationManualStatus(updated);
-        if (typeof renderAdminTeam === "function") renderAdminTeam(updated);
-        if (typeof syncGlobalRulebookLinks === "function") syncGlobalRulebookLinks(updated);
-        if (typeof syncRegistrationManualLinks === "function") syncRegistrationManualLinks(updated);
+        refreshAllAreniumViews(updated);
+        FestDB.hydrateFromIndexedDB().catch(() => {});
       } catch (err) {}
     }
   });
 
   window.addEventListener("arenium_db_change", (e) => {
-    const updated = e.detail || FestDB.getData();
-    if (typeof initTeamSections === "function") initTeamSections(updated);
-    if (typeof initOurTeamPage === "function") initOurTeamPage(updated);
-    if (typeof initEventsPage === "function") initEventsPage(updated);
-    if (typeof initMovingCardsMarquee === "function") initMovingCardsMarquee(updated);
-    if (typeof initSchedulePage === "function") initSchedulePage(updated);
-    if (typeof renderRegistrationManualStatus === "function") renderRegistrationManualStatus(updated);
-    if (typeof renderAdminTeam === "function") renderAdminTeam(updated);
-    if (typeof syncGlobalRulebookLinks === "function") syncGlobalRulebookLinks(updated);
-    if (typeof syncRegistrationManualLinks === "function") syncRegistrationManualLinks(updated);
+    refreshAllAreniumViews(e.detail || FestDB.getData());
   });
 });
 
@@ -3648,16 +4180,25 @@ function initAdminPanel() {
       const file = e.target.files[0];
       if (!file) return;
       const reader = new FileReader();
-      reader.onload = (ev) => {
+      reader.onload = async (ev) => {
         try {
           const parsed = JSON.parse(ev.target.result);
           if (confirm("Restore database from this JSON backup? This will update live website data immediately.")) {
-            FestDB.saveData(parsed);
-            alert("Database updated successfully! Reloading admin...");
+            const restored = FestDB._normalizeState(parsed);
+            restored._schemaVersion = 2;
+            FestDB.saveData(restored, false);
+            try {
+              await FestDB.pushToCloud(restored);
+              alert("Database updated successfully and synced to Cloud Atlas! Reloading admin...");
+            } catch (syncErr) {
+              alert("Database restored locally. Cloud sync warning: " + syncErr.message + "\nReloading admin...");
+            }
             location.reload();
           }
         } catch (err) {
           alert("Invalid JSON backup file!");
+        } finally {
+          e.target.value = "";
         }
       };
       reader.readAsText(file);
@@ -3666,10 +4207,16 @@ function initAdminPanel() {
 
   const resetBtn = document.getElementById("admin-reset-btn");
   if (resetBtn) {
-    resetBtn.addEventListener("click", () => {
+    resetBtn.addEventListener("click", async () => {
       if (confirm("Reset all fest data to original default settings? Custom edits will be cleared.")) {
-        FestDB.resetDefaults();
-        alert("Restored default data! Reloading...");
+        const def = FestDB.resetDefaults();
+        FestDB.saveData(def, false);
+        try {
+          await FestDB.pushToCloud(def);
+          alert("Restored default data and synced to Cloud Atlas! Reloading...");
+        } catch (syncErr) {
+          alert("Restored defaults locally. Cloud sync warning: " + syncErr.message + "\nReloading...");
+        }
         location.reload();
       }
     });
@@ -3919,16 +4466,26 @@ window.toggleCoordSlot = function(slotNum) {
 };
 
 window.onCoordPresetSelected = function(slotNum, key) {
-  const presets = {
-    kaushal: { name: "Kaushal Kumar Singh", role: slotNum === 1 ? "Lead Coordinator" : "Co-Coordinator", phone: "+91 87977 86686", email: "Arenium.official@gmail.com", photo: "images/Kaushal.jpeg" },
-    vimal: { name: "Vimal Raj", role: slotNum === 1 ? "Lead Coordinator" : "Co-Coordinator", phone: "+91 96201 92249", email: "Arenium.official@gmail.com", photo: "images/Vimal.png" },
-    ashlin: { name: "Ashlin Siddharth", role: slotNum === 1 ? "Lead Coordinator" : "Marketing & Student Coordinator", phone: "+91 91087 40761", email: "Arenium.official@gmail.com", photo: "images/Ashlin Siddharth.png" },
-    abhyas: { name: "Abhyas Kathuria", role: slotNum === 1 ? "Lead Coordinator" : "Technical Coordinator", phone: "+91 85958 48421", email: "Arenium.official@gmail.com", photo: "images/ABHYAS.png" },
-    keren: { name: "Ms. Keren Lois Daniel", role: "Faculty Convener", phone: "SOIS Office", email: "Arenium.official@gmail.com", photo: "images/Ms. Keren Lois Daniel.jpg" }
+  const defaultPresets = {
+    kaushal: { id: "coord-1", name: "Kaushal Kumar Singh", role: slotNum === 1 ? "Lead Coordinator" : "Co-Coordinator", phone: "+91 87977 86686", email: "Arenium.official@gmail.com", photo: "images/Kaushal.jpeg" },
+    vimal: { id: "coord-2", name: "Vimal Raj", role: slotNum === 1 ? "Lead Coordinator" : "Co-Coordinator", phone: "+91 96201 92249", email: "Arenium.official@gmail.com", photo: "images/Vimal.png" },
+    ashlin: { id: "coord-3", name: "Ashlin Siddharth", role: slotNum === 1 ? "Lead Coordinator" : "Marketing & Student Coordinator", phone: "+91 91087 40761", email: "Arenium.official@gmail.com", photo: "images/Ashlin Siddharth.png" },
+    abhyas: { id: "coord-4", name: "Abhyas Kathuria", role: slotNum === 1 ? "Lead Coordinator" : "Technical Coordinator", phone: "+91 85958 48421", email: "Arenium.official@gmail.com", photo: "images/ABHYAS.png" },
+    keren: { id: "coord-lead", name: "Ms. Keren Lois Daniel", role: "Faculty Convener", phone: "SOIS Office", email: "Arenium.official@gmail.com", photo: "images/Ms. Keren Lois Daniel.jpg" }
   };
 
-  const p = presets[key];
-  if (!p) return;
+  const basePreset = defaultPresets[key];
+  if (!basePreset) return;
+  const db = FestDB.getData();
+  const liveCoord = (db.coordinators || []).find(c => c.id === basePreset.id);
+  const p = liveCoord ? {
+    name: liveCoord.name || basePreset.name,
+    role: basePreset.role,
+    phone: liveCoord.phone || basePreset.phone,
+    email: liveCoord.email || basePreset.email,
+    photo: liveCoord.photo || basePreset.photo
+  } : basePreset;
+
   const nameEl = document.getElementById(`coord${slotNum}-name`);
   const roleEl = document.getElementById(`coord${slotNum}-role`);
   const phoneEl = document.getElementById(`coord${slotNum}-phone`);
@@ -3939,6 +4496,22 @@ window.onCoordPresetSelected = function(slotNum, key) {
   if (phoneEl) phoneEl.value = p.phone;
   if (emailEl) emailEl.value = p.email;
   if (photoEl) photoEl.value = p.photo;
+  if (typeof window.updateCoordPhotoPreview === "function") {
+    window.updateCoordPhotoPreview(slotNum, p.photo || "");
+  }
+};
+
+window.__areniumPendingUploads = window.__areniumPendingUploads || new Set();
+window.__trackAreniumUpload = function(promise) {
+  window.__areniumPendingUploads.add(promise);
+  return promise.finally(() => {
+    window.__areniumPendingUploads.delete(promise);
+  });
+};
+window.__waitAreniumPendingUploads = async function() {
+  while (window.__areniumPendingUploads && window.__areniumPendingUploads.size > 0) {
+    await Promise.allSettled(Array.from(window.__areniumPendingUploads));
+  }
 };
 
 window.saveAdminEventCoordinator = async function() {
@@ -3949,78 +4522,6 @@ window.saveAdminEventCoordinator = async function() {
     return;
   }
 
-  const db = FestDB.getData();
-  const ev = (db.events || []).find(e => e.id === eventId);
-  if (!ev) {
-    alert("Selected event not found in database.");
-    return;
-  }
-
-  // Slot 1 (Primary Lead)
-  const c1Name = (document.getElementById("coord1-name")?.value || "").trim();
-  const c1Role = (document.getElementById("coord1-role")?.value || "Lead Coordinator").trim();
-  const c1Phone = (document.getElementById("coord1-phone")?.value || "").trim();
-  const c1Email = (document.getElementById("coord1-email")?.value || "Arenium.official@gmail.com").trim();
-  const c1Photo = (document.getElementById("coord1-photo")?.value || "images/Kaushal.jpeg").trim();
-
-  if (!c1Name || !c1Phone) {
-    alert("Please provide at least Coordinator 1 name and phone number.");
-    return;
-  }
-
-  const newCoords = [
-    {
-      name: c1Name,
-      role: c1Role,
-      phone: c1Phone,
-      email: c1Email,
-      photo: c1Photo || "images/coord-generic.svg"
-    }
-  ];
-
-  // Slot 2 (Optional)
-  const c2Cb = document.getElementById("coord2-enabled");
-  if (c2Cb && c2Cb.checked) {
-    const c2Name = (document.getElementById("coord2-name")?.value || "").trim();
-    const c2Role = (document.getElementById("coord2-role")?.value || "Co-Coordinator").trim();
-    const c2Phone = (document.getElementById("coord2-phone")?.value || "").trim();
-    const c2Email = (document.getElementById("coord2-email")?.value || "Arenium.official@gmail.com").trim();
-    const c2Photo = (document.getElementById("coord2-photo")?.value || "").trim();
-    if (c2Name && c2Phone) {
-      newCoords.push({
-        name: c2Name,
-        role: c2Role,
-        phone: c2Phone,
-        email: c2Email,
-        photo: c2Photo || "images/coord-generic.svg"
-      });
-    }
-  }
-
-  // Slot 3 (Optional)
-  const c3Cb = document.getElementById("coord3-enabled");
-  if (c3Cb && c3Cb.checked) {
-    const c3Name = (document.getElementById("coord3-name")?.value || "").trim();
-    const c3Role = (document.getElementById("coord3-role")?.value || "Student Coordinator").trim();
-    const c3Phone = (document.getElementById("coord3-phone")?.value || "").trim();
-    const c3Email = (document.getElementById("coord3-email")?.value || "Arenium.official@gmail.com").trim();
-    const c3Photo = (document.getElementById("coord3-photo")?.value || "").trim();
-    if (c3Name && c3Phone) {
-      newCoords.push({
-        name: c3Name,
-        role: c3Role,
-        phone: c3Phone,
-        email: c3Email,
-        photo: c3Photo || "images/coord-generic.svg"
-      });
-    }
-  }
-
-  ev.coordinators = newCoords;
-  ev.coordinator = newCoords[0];
-
-  FestDB.saveData(db, false); // Instant local update
-
   const submitBtn = document.querySelector("#admin-coord-form button[type='submit']");
   const origText = submitBtn ? submitBtn.innerHTML : "SAVE COORDINATORS";
   if (submitBtn) {
@@ -4029,26 +4530,107 @@ window.saveAdminEventCoordinator = async function() {
   }
 
   try {
-    await FestDB.pushToCloud(db);
-    alert(`Successfully saved ${newCoords.length} coordinator(s) for "${ev.name}" and synchronized with Cloud Atlas!`);
-  } catch (err) {
-    alert(`Saved locally for "${ev.name}". Cloud sync warning: ${err.message}`);
+    await window.__waitAreniumPendingUploads();
+
+    // Slot 1 (Primary Lead)
+    const c1Name = (document.getElementById("coord1-name")?.value || "").trim();
+    const c1Role = (document.getElementById("coord1-role")?.value || "Lead Coordinator").trim();
+    const c1Phone = (document.getElementById("coord1-phone")?.value || "").trim();
+    const c1Email = (document.getElementById("coord1-email")?.value || "Arenium.official@gmail.com").trim();
+    const c1Photo = (document.getElementById("coord1-photo")?.value || "images/Kaushal.jpeg").trim();
+
+    if (!c1Name || !c1Phone) {
+      alert("Please provide at least Coordinator 1 name and phone number.");
+      return;
+    }
+
+    const newCoords = [
+      {
+        name: c1Name,
+        role: c1Role,
+        phone: c1Phone,
+        email: c1Email,
+        photo: c1Photo || "images/coord-generic.svg"
+      }
+    ];
+
+    // Slot 2 (Optional)
+    const c2Cb = document.getElementById("coord2-enabled");
+    if (c2Cb && c2Cb.checked) {
+      const c2Name = (document.getElementById("coord2-name")?.value || "").trim();
+      const c2Role = (document.getElementById("coord2-role")?.value || "Co-Coordinator").trim();
+      const c2Phone = (document.getElementById("coord2-phone")?.value || "").trim();
+      const c2Email = (document.getElementById("coord2-email")?.value || "Arenium.official@gmail.com").trim();
+      const c2Photo = (document.getElementById("coord2-photo")?.value || "").trim();
+      if (!c2Name || !c2Phone) {
+        alert("Please provide both Name and Phone Number for Coordinator 2 (or uncheck 'Enable 2nd Coordinator').");
+        return;
+      }
+      newCoords.push({
+        name: c2Name,
+        role: c2Role,
+        phone: c2Phone,
+        email: c2Email,
+        photo: c2Photo || "images/coord-generic.svg"
+      });
+    }
+
+    // Slot 3 (Optional)
+    const c3Cb = document.getElementById("coord3-enabled");
+    if (c3Cb && c3Cb.checked) {
+      const c3Name = (document.getElementById("coord3-name")?.value || "").trim();
+      const c3Role = (document.getElementById("coord3-role")?.value || "Student Coordinator").trim();
+      const c3Phone = (document.getElementById("coord3-phone")?.value || "").trim();
+      const c3Email = (document.getElementById("coord3-email")?.value || "Arenium.official@gmail.com").trim();
+      const c3Photo = (document.getElementById("coord3-photo")?.value || "").trim();
+      if (!c3Name || !c3Phone) {
+        alert("Please provide both Name and Phone Number for Coordinator 3 (or uncheck 'Enable 3rd Coordinator').");
+        return;
+      }
+      newCoords.push({
+        name: c3Name,
+        role: c3Role,
+        phone: c3Phone,
+        email: c3Email,
+        photo: c3Photo || "images/coord-generic.svg"
+      });
+    }
+
+    const db = await FestDB.ensureFreshForEdit();
+    const ev = (db.events || []).find(e => e.id === eventId);
+    if (!ev) {
+      alert("Selected event not found in database.");
+      return;
+    }
+
+    ev.coordinators = newCoords;
+    ev.coordinator = { ...newCoords[0] };
+
+    FestDB.saveData(db, false); // Instant local & IndexedDB update
+
+    try {
+      await FestDB.pushToCloud(db);
+      alert(`Successfully saved ${newCoords.length} coordinator(s) for "${ev.name}" and synchronized with Cloud Atlas!`);
+    } catch (err) {
+      alert(`Saved locally for "${ev.name}". Cloud sync warning: ${err.message}`);
+    }
+
+    closeAdminCoordModal();
+    renderAdminEvents(db);
+    if (typeof initEventsPage === "function") initEventsPage(db);
   } finally {
     if (submitBtn) {
       submitBtn.disabled = false;
       submitBtn.innerHTML = origText;
     }
   }
-
-  closeAdminCoordModal();
-  renderAdminEvents(db);
 };
 
 window.syncFestConfigToCloudManual = async function() {
   const btn = document.getElementById("admin-cloud-sync-btn");
   if (btn) btn.textContent = "SYNCING...";
   try {
-    const db = FestDB.getData();
+    const db = await FestDB.ensureFreshForEdit();
     await FestDB.pushToCloud(db);
     alert("Fest configuration (settings, events, coordinators) successfully synchronized with Cloud MongoDB Atlas!");
   } catch (err) {
@@ -4061,32 +4643,49 @@ window.syncFestConfigToCloudManual = async function() {
 // ==========================================================================
 // CLIENT-SIDE HIGH EFFICIENCY IMAGE COMPRESSION & BASE64 GLOBAL SYNC ENGINE
 // ==========================================================================
-function compressAndConvertImage(file, maxWidth = 800, maxHeight = 800, quality = 0.82) {
+function compressAndConvertImage(file, maxWidth = 800, maxHeight = 800, quality = 0.82, maxChars = 0) {
   return new Promise((resolve, reject) => {
     if (!file) return resolve("");
     const reader = new FileReader();
-    reader.onerror = reject;
+    reader.onerror = () => reject(new Error("Could not read selected image file."));
     reader.onload = (e) => {
       const img = new Image();
-      img.onerror = reject;
+      img.onerror = () => reject(new Error("Unsupported or unreadable image format. Please choose a JPG, PNG, or WebP image."));
       img.onload = () => {
-        let width = img.width;
-        let height = img.height;
-        if (width > maxWidth || height > maxHeight) {
-          if (width > height) {
-            height = Math.round((height * maxWidth) / width);
-            width = maxWidth;
-          } else {
-            width = Math.round((width * maxHeight) / height);
-            height = maxHeight;
+        const renderAt = (wLimit, hLimit, q) => {
+          let width = img.naturalWidth || img.width;
+          let height = img.naturalHeight || img.height;
+          if (width > wLimit || height > hLimit) {
+            if (width > height) {
+              height = Math.max(1, Math.round((height * wLimit) / width));
+              width = wLimit;
+            } else {
+              width = Math.max(1, Math.round((width * hLimit) / height));
+              height = hLimit;
+            }
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#FFFFFF";
+          ctx.fillRect(0, 0, width, height);
+          ctx.drawImage(img, 0, 0, width, height);
+          return canvas.toDataURL("image/jpeg", q);
+        };
+
+        let dataUrl = renderAt(maxWidth, maxHeight, quality);
+        if (maxChars > 0 && dataUrl.length > maxChars) {
+          const steps = [
+            [maxWidth, maxHeight, Math.min(quality, 0.65)],
+            [Math.round(maxWidth * 0.8), Math.round(maxHeight * 0.8), 0.56],
+            [Math.round(maxWidth * 0.65), Math.round(maxHeight * 0.65), 0.48]
+          ];
+          for (const [wL, hL, qL] of steps) {
+            dataUrl = renderAt(wL, hL, qL);
+            if (dataUrl.length <= maxChars) break;
           }
         }
-        const canvas = document.createElement("canvas");
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext("2d");
-        ctx.drawImage(img, 0, 0, width, height);
-        const dataUrl = canvas.toDataURL("image/jpeg", quality);
         resolve(dataUrl);
       };
       img.src = e.target.result;
@@ -4096,19 +4695,23 @@ function compressAndConvertImage(file, maxWidth = 800, maxHeight = 800, quality 
 }
 window.compressAndConvertImage = compressAndConvertImage;
 
-window.handleAdminPhotoUpload = async function(slotNum, file) {
-  if (!file) return;
-  try {
-    const dataUrl = await compressAndConvertImage(file, 600, 600, 0.85);
-    const photoInput = document.getElementById(`coord${slotNum}-photo`);
-    if (photoInput) {
-      photoInput.value = dataUrl;
-      window.updateCoordPhotoPreview(slotNum, dataUrl);
+window.handleAdminPhotoUpload = function(slotNum, file) {
+  if (!file) return Promise.resolve("");
+  return window.__trackAreniumUpload((async () => {
+    try {
+      const dataUrl = await compressAndConvertImage(file, 360, 360, 0.76, 55000);
+      const photoInput = document.getElementById(`coord${slotNum}-photo`);
+      if (photoInput) {
+        photoInput.value = dataUrl;
+        window.updateCoordPhotoPreview(slotNum, dataUrl);
+      }
+      return dataUrl;
+    } catch (err) {
+      console.error("Photo upload error:", err);
+      alert("Could not process image file: " + (err && err.message ? err.message : "Invalid image"));
+      return "";
     }
-  } catch (err) {
-    console.error("Photo upload error:", err);
-    alert("Could not process image file: " + err.message);
-  }
+  })());
 };
 
 window.updateCoordPhotoPreview = function(slotNum, url) {
@@ -4198,19 +4801,23 @@ window.closeAdminEditEventModal = function() {
   if (modal) modal.style.display = "none";
 };
 
-window.handleAdminPosterUpload = async function(file) {
-  if (!file) return;
-  try {
-    const dataUrl = await compressAndConvertImage(file, 1200, 900, 0.82);
-    const posterInput = document.getElementById("edit-event-poster");
-    if (posterInput) {
-      posterInput.value = dataUrl;
-      window.updateEventPosterPreview(dataUrl);
+window.handleAdminPosterUpload = function(file) {
+  if (!file) return Promise.resolve("");
+  return window.__trackAreniumUpload((async () => {
+    try {
+      const dataUrl = await compressAndConvertImage(file, 960, 720, 0.78, 180000);
+      const posterInput = document.getElementById("edit-event-poster");
+      if (posterInput) {
+        posterInput.value = dataUrl;
+        window.updateEventPosterPreview(dataUrl);
+      }
+      return dataUrl;
+    } catch (err) {
+      console.error("Poster upload error:", err);
+      alert("Could not process poster file: " + (err && err.message ? err.message : "Invalid image"));
+      return "";
     }
-  } catch (err) {
-    console.error("Poster upload error:", err);
-    alert("Could not process poster file: " + err.message);
-  }
+  })());
 };
 
 window.updateEventPosterPreview = function(url) {
@@ -4229,9 +4836,7 @@ window.saveAdminEditEventModal = async function() {
   const id = document.getElementById("edit-event-id")?.value;
   if (!id) return;
 
-  const db = FestDB.getData();
-  const ev = (db.events || []).find(e => e.id === id);
-  if (!ev) return;
+  await window.__waitAreniumPendingUploads();
 
   const name = document.getElementById("edit-event-name")?.value.trim();
   const cat = document.getElementById("edit-event-category")?.value.trim();
@@ -4246,6 +4851,10 @@ window.saveAdminEditEventModal = async function() {
     alert("Please enter event name.");
     return;
   }
+
+  const db = await FestDB.ensureFreshForEdit();
+  const ev = (db.events || []).find(e => e.id === id);
+  if (!ev) return;
 
   ev.name = name;
   if (cat) ev.category = cat;
@@ -4281,7 +4890,7 @@ window.saveAdminEditEventModal = async function() {
     delete ev.rulebookUrl;
   }
 
-  FestDB.saveData(db); // Automatically triggers localStorage save, arenium_db_change event, and cloud push
+  FestDB.saveData(db, false);
   window.closeAdminEditEventModal();
   renderAdminEvents(db);
   if (typeof renderAdminSchedule === "function") renderAdminSchedule(db);
@@ -4346,22 +4955,28 @@ window.openAdminEventVenueModal = function(id) {
     venueEl.focus();
   } else {
     // Quick fallback prompt if modal DOM is unavailable
-    const currentVenue = ev.venue || "";
-    const newVenue = prompt(`Edit Venue for "${ev.name}":\n(e.g., Seminar Hall 1 (SH-1), CCL, Main Auditorium, L Block Mini Audi)`, currentVenue);
-    if (newVenue === null) return;
-    const trimmed = newVenue.trim();
-    ev.venue = trimmed || "SOIS Campus";
-    syncEventVenueToSchedule(db, ev.id, ev.name, ev.venue);
-    FestDB.saveData(db);
-    renderAdminEvents(db);
-    if (typeof renderAdminSchedule === "function") renderAdminSchedule(db);
-    if (typeof initEventsPage === "function") initEventsPage(db);
-    if (typeof initSchedulePage === "function") initSchedulePage(db);
-    FestDB.pushToCloud(db).then(() => {
-      alert(`Venue for "${ev.name}" updated to "${ev.venue}" and synchronized to Cloud Atlas!`);
-    }).catch(err => {
-      alert(`Venue updated locally: ${ev.venue}. Cloud notice: ${err.message}`);
-    });
+    (async () => {
+      const freshDb = await FestDB.ensureFreshForEdit();
+      const freshEv = (freshDb.events || []).find(e => e.id === id);
+      if (!freshEv) return;
+      const currentVenue = freshEv.venue || "";
+      const newVenue = prompt(`Edit Venue for "${freshEv.name}":\n(e.g., Seminar Hall 1 (SH-1), CCL, Main Auditorium, L Block Mini Audi)`, currentVenue);
+      if (newVenue === null) return;
+      const trimmed = newVenue.trim();
+      freshEv.venue = trimmed || "SOIS Campus";
+      syncEventVenueToSchedule(freshDb, freshEv.id, freshEv.name, freshEv.venue);
+      FestDB.saveData(freshDb, false);
+      renderAdminEvents(freshDb);
+      if (typeof renderAdminSchedule === "function") renderAdminSchedule(freshDb);
+      if (typeof initEventsPage === "function") initEventsPage(freshDb);
+      if (typeof initSchedulePage === "function") initSchedulePage(freshDb);
+      try {
+        await FestDB.pushToCloud(freshDb);
+        alert(`Venue for "${freshEv.name}" updated to "${freshEv.venue}" and synchronized to Cloud Atlas!`);
+      } catch (err) {
+        alert(`Venue updated locally: ${freshEv.venue}. Cloud notice: ${err.message}`);
+      }
+    })();
   }
 };
 
@@ -4374,10 +4989,6 @@ window.saveAdminEventVenueModal = async function() {
   const id = document.getElementById("edit-venue-event-id")?.value;
   if (!id) return;
 
-  const db = FestDB.getData();
-  const ev = (db.events || []).find(e => e.id === id);
-  if (!ev) return;
-
   const venueInput = document.getElementById("edit-venue-input");
   const newVenue = venueInput ? venueInput.value.trim() : "";
   if (!newVenue) {
@@ -4385,10 +4996,14 @@ window.saveAdminEventVenueModal = async function() {
     return;
   }
 
+  const db = await FestDB.ensureFreshForEdit();
+  const ev = (db.events || []).find(e => e.id === id);
+  if (!ev) return;
+
   ev.venue = newVenue;
   syncEventVenueToSchedule(db, ev.id, ev.name, ev.venue);
 
-  FestDB.saveData(db); // Automatically saves to localStorage and dispatches arenium_db_change
+  FestDB.saveData(db, false);
   window.closeAdminEventVenueModal();
   renderAdminEvents(db);
   if (typeof renderAdminSchedule === "function") renderAdminSchedule(db);
@@ -4412,22 +5027,23 @@ window.editAdminEvent = function(id) {
 };
 
 window.deleteAdminEvent = async function(id) {
-  const db = FestDB.getData();
   if (confirm(`Are you sure you want to remove event "${id}"?`)) {
+    const db = await FestDB.ensureFreshForEdit();
     db.events = db.events.filter(e => e.id !== id);
     FestDB.saveData(db, false);
+    renderAdminEvents(db);
+    if (typeof renderAdminOverview === "function") renderAdminOverview(db);
+    if (typeof initEventsPage === "function") initEventsPage(db);
     try {
       await FestDB.pushToCloud(db);
       alert("Event removed and synced to Cloud Atlas!");
     } catch (e) {
       alert("Event removed locally. Cloud note: " + e.message);
     }
-    renderAdminEvents(db);
   }
 };
 
 window.addNewAdminEvent = async function() {
-  const db = FestDB.getData();
   const name = prompt("Enter New Event Name:");
   if (!name) return;
   const id = "ev-" + Date.now();
@@ -4436,6 +5052,8 @@ window.addNewAdminEvent = async function() {
   const prize = prompt("Enter Cash Prize Pool (e.g. ₹15,000):") || "₹10,000";
   const venue = prompt("Enter Venue (e.g. Seminar Hall 1 (SH-1), CCL, Auditorium):") || "Seminar Hall 1 (SH-1)";
   const desc = prompt("Enter Brief Event Description:") || "Arena challenge at Arenium'27.";
+
+  const db = await FestDB.ensureFreshForEdit();
 
   const newEv = {
     id,
@@ -4532,11 +5150,12 @@ window.handleMasterRulebookUpload = async function(file) {
   reader.onload = async function(e) {
     try {
       const dataUrl = e.target.result;
-      const db = FestDB.getData();
+      const db = await FestDB.ensureFreshForEdit();
       if (!db.settings) db.settings = {};
       db.settings.rulebookPdf = dataUrl;
       db.settings.rulebookPdfName = file.name;
-      FestDB.saveData(db);
+      if (db.__slimmedAssets) delete db.__slimmedAssets.rulebookPdf;
+      FestDB.saveData(db, false);
       renderMasterRulebookStatus(db);
       if (typeof syncGlobalRulebookLinks === "function") syncGlobalRulebookLinks(db);
       try {
@@ -4556,10 +5175,10 @@ window.handleMasterRulebookUpload = async function(file) {
 window.saveMasterRulebookUrl = async function() {
   const urlInput = document.getElementById("admin-master-rulebook-url");
   const url = urlInput ? urlInput.value.trim() : "";
-  const db = FestDB.getData();
+  const db = await FestDB.ensureFreshForEdit();
   if (!db.settings) db.settings = {};
   db.settings.rulebookUrl = url;
-  FestDB.saveData(db);
+  FestDB.saveData(db, false);
   renderMasterRulebookStatus(db);
   if (typeof syncGlobalRulebookLinks === "function") syncGlobalRulebookLinks(db);
   try {
@@ -4580,13 +5199,14 @@ window.resetMasterRulebookToDefault = async function() {
   if (!confirm("Reset Fest Rulebook to default 'rulebook.pdf'? This will remove any uploaded PDF or external link.")) {
     return;
   }
-  const db = FestDB.getData();
+  const db = await FestDB.ensureFreshForEdit();
   if (db.settings) {
     delete db.settings.rulebookPdf;
     delete db.settings.rulebookPdfName;
     delete db.settings.rulebookUrl;
   }
-  FestDB.saveData(db);
+  if (db.__slimmedAssets) delete db.__slimmedAssets.rulebookPdf;
+  FestDB.saveData(db, false);
   renderMasterRulebookStatus(db);
   if (typeof syncGlobalRulebookLinks === "function") syncGlobalRulebookLinks(db);
   try {
@@ -4661,20 +5281,16 @@ window.handleRegistrationManualUpload = async function(file) {
   reader.onload = async function(e) {
     try {
       const dataUrl = e.target.result;
-      const db = FestDB.getData();
+      const db = await FestDB.ensureFreshForEdit();
       if (!db.settings) db.settings = {};
       if (!db.settings.registrationConfig) db.settings.registrationConfig = {};
       db.settings.registrationManualPdf = dataUrl;
       db.settings.registrationManualPdfName = file.name;
       delete db.settings.registrationConfig.manualPdf;
+      if (db.__slimmedAssets) delete db.__slimmedAssets.registrationManualPdf;
 
       const estPayloadSize = JSON.stringify({
-        festConfig: {
-          settings: db.settings,
-          events: db.events,
-          coordinators: db.coordinators,
-          team: db.team
-        }
+        festConfig: FestDB._prepareCloudPayload(db)
       }).length;
       if (estPayloadSize > 4.25 * 1024 * 1024) {
         alert(`Total fest configuration size (${(estPayloadSize / (1024 * 1024)).toFixed(2)}MB) exceeds Cloud API's 4.5MB limit because an existing Rulebook PDF or assets are also stored.\n\nPlease use a smaller PDF or paste a Google Drive / Cloud PDF link below instead.`);
@@ -4716,13 +5332,14 @@ window.saveRegistrationManualUrl = async function() {
     url = `https://${url}`;
     if (urlInput) urlInput.value = url;
   }
-  const db = FestDB.getData();
+  const db = await FestDB.ensureFreshForEdit();
   if (!db.settings) db.settings = {};
   if (!db.settings.registrationConfig) db.settings.registrationConfig = {};
   if (url) {
     db.settings.registrationManualPdf = "";
     db.settings.registrationManualPdfName = "";
     delete db.settings.registrationConfig.manualPdf;
+    if (db.__slimmedAssets) delete db.__slimmedAssets.registrationManualPdf;
   }
   db.settings.registrationManualUrl = url;
   db.settings.registrationConfig.manualUrl = url;
@@ -4752,7 +5369,7 @@ window.removeRegistrationManual = async function() {
   if (!confirm("Remove the Registration Manual PDF from register.html?")) {
     return;
   }
-  const db = FestDB.getData();
+  const db = await FestDB.ensureFreshForEdit();
   if (!db.settings) db.settings = {};
   db.settings.registrationManualPdf = "";
   db.settings.registrationManualPdfName = "";
@@ -4761,6 +5378,7 @@ window.removeRegistrationManual = async function() {
     delete db.settings.registrationConfig.manualPdf;
     db.settings.registrationConfig.manualUrl = "";
   }
+  if (db.__slimmedAssets) delete db.__slimmedAssets.registrationManualPdf;
   const urlInput = document.getElementById("admin-reg-manual-url");
   if (urlInput) urlInput.value = "";
   FestDB.saveData(db, false);
@@ -4943,7 +5561,7 @@ window.saveAdminEventRulebookModal = async function() {
   const targetId = document.getElementById("event-rulebook-target-id")?.value;
   if (!targetId) return;
 
-  const db = FestDB.getData();
+  const db = await FestDB.ensureFreshForEdit();
   const ev = (db.events || []).find(e => e.id === targetId);
   if (!ev) return;
 
@@ -4968,9 +5586,11 @@ window.saveAdminEventRulebookModal = async function() {
     delete ev.rulebookUrl;
   }
 
-  FestDB.saveData(db);
+  FestDB.saveData(db, false);
   window.closeAdminEventRulebookModal();
   renderAdminEvents(db);
+  if (typeof initEventsPage === "function") initEventsPage(db);
+  if (typeof syncGlobalRulebookLinks === "function") syncGlobalRulebookLinks(db);
 
   try {
     await FestDB.pushToCloud(db);
@@ -5019,6 +5639,24 @@ window.clearEventRulebookInQuickModal = function() {
   }
 };
 
+async function persistAdminSectionUpdate(db, reRenderFns, successMsg, localOnlyPrefix) {
+  FestDB.saveData(db, false);
+  if (Array.isArray(reRenderFns)) {
+    reRenderFns.forEach(fn => {
+      if (typeof fn === "function") fn(db);
+    });
+  }
+  if (typeof renderAdminOverview === "function") renderAdminOverview(db);
+  try {
+    await FestDB.pushToCloud(db);
+    if (successMsg) alert(successMsg);
+    return true;
+  } catch (err) {
+    alert(`${localOnlyPrefix || "Saved locally."} Cloud sync warning: ${err.message}`);
+    return false;
+  }
+}
+
 function renderAdminSchedule(db) {
   const container = document.getElementById("admin-schedule-table-body");
   if (!container) return;
@@ -5040,9 +5678,7 @@ function renderAdminSchedule(db) {
   });
 }
 
-window.addNewAdminScheduleItem = function() {
-  const db = FestDB.getData();
-  if (!db.schedule) db.schedule = [];
+window.addNewAdminScheduleItem = async function() {
   const name = prompt("Enter Schedule Event / Milestone Name:");
   if (!name) return;
   const day = confirm("Is this for Day 1 (4 Feb)? Click OK for Day 1, Cancel for Day 2 (5 Feb).") ? "Day 1" : "Day 2";
@@ -5051,6 +5687,8 @@ window.addNewAdminScheduleItem = function() {
   const category = prompt("Enter Category / Track (e.g. Technical Event, Hackathon, Esports):") || "Competition";
   const note = prompt("Enter Description / Note:") || "Official Arena milestone.";
 
+  const db = await FestDB.ensureFreshForEdit();
+  if (!db.schedule) db.schedule = [];
   const newItem = {
     id: "sch-" + Date.now(),
     day,
@@ -5062,13 +5700,16 @@ window.addNewAdminScheduleItem = function() {
   };
 
   db.schedule.push(newItem);
-  FestDB.saveData(db);
-  alert(`Schedule milestone "${name}" added!`);
-  location.reload();
+  await persistAdminSectionUpdate(
+    db,
+    [renderAdminSchedule, typeof initSchedulePage === "function" ? initSchedulePage : null],
+    `Schedule milestone "${name}" added and synced to Cloud Atlas!`,
+    `Schedule milestone "${name}" saved locally.`
+  );
 };
 
-window.editAdminScheduleItem = function(idOrIdx) {
-  const db = FestDB.getData();
+window.editAdminScheduleItem = async function(idOrIdx) {
+  const db = await FestDB.ensureFreshForEdit();
   if (!db.schedule) return;
   const item = db.schedule.find((s, idx) => s.id === idOrIdx || String(idx) === String(idOrIdx));
   if (!item) return;
@@ -5092,20 +5733,25 @@ window.editAdminScheduleItem = function(idOrIdx) {
   const newNote = prompt("Edit Note / Description:", item.note);
   if (newNote) item.note = newNote;
 
-  FestDB.saveData(db);
-  alert("Schedule updated successfully!");
-  location.reload();
+  await persistAdminSectionUpdate(
+    db,
+    [renderAdminSchedule, typeof initSchedulePage === "function" ? initSchedulePage : null],
+    "Schedule updated and synced to Cloud Atlas!",
+    "Schedule updated locally."
+  );
 };
 
-window.deleteAdminScheduleItem = function(idOrIdx) {
-  const db = FestDB.getData();
+window.deleteAdminScheduleItem = async function(idOrIdx) {
+  if (!confirm("Are you sure you want to delete this schedule item?")) return;
+  const db = await FestDB.ensureFreshForEdit();
   if (!db.schedule) return;
-  if (confirm("Are you sure you want to delete this schedule item?")) {
-    db.schedule = db.schedule.filter((s, idx) => s.id !== idOrIdx && String(idx) !== String(idOrIdx));
-    FestDB.saveData(db);
-    alert("Schedule item removed!");
-    location.reload();
-  }
+  db.schedule = db.schedule.filter((s, idx) => s.id !== idOrIdx && String(idx) !== String(idOrIdx));
+  await persistAdminSectionUpdate(
+    db,
+    [renderAdminSchedule, typeof initSchedulePage === "function" ? initSchedulePage : null],
+    "Schedule item removed and synced to Cloud Atlas!",
+    "Schedule item removed locally."
+  );
 };
 
 function renderAdminCoordinators(db) {
@@ -5113,7 +5759,8 @@ function renderAdminCoordinators(db) {
   if (!container) return;
   container.innerHTML = "";
 
-  (db.coordinators || []).forEach(c => {
+  const currentDb = db || FestDB.getData();
+  (currentDb.coordinators || []).forEach(c => {
     const div = document.createElement("div");
     div.className = "cyber-card";
     div.style.padding = "1.2rem";
@@ -5121,26 +5768,32 @@ function renderAdminCoordinators(db) {
     div.style.background = "#FFFFFF";
     div.style.border = "1.5px solid #E2E8F0";
     div.style.borderRadius = "14px";
+    const safeId = escapeHtml(c.id || "");
+    const safeName = escapeHtml(c.name || "");
+    const safeRole = escapeHtml(c.role || "");
+    const safePhone = escapeHtml(c.phone || "");
+    const safeEmail = escapeHtml(c.email || "Arenium.official@gmail.com");
+    const safeDept = escapeHtml(c.dept || "");
     div.innerHTML = `
       <div style="display:flex; gap:1.2rem; align-items:center; flex-wrap:wrap;">
-        <img src="${resolveAssetPath(c.photo, 'images/coord-generic.svg')}" style="width:64px; height:64px; border-radius:50%; border:2px solid #0284C7; object-fit:cover; flex-shrink:0;">
+        <img src="${resolveAssetPath(c.photo, 'images/coord-generic.svg')}" style="width:64px; height:64px; border-radius:50%; border:2px solid #0284C7; object-fit:cover; flex-shrink:0;" onerror="this.onerror=null;this.src='images/coord-generic.svg';">
         <div style="flex:1; min-width:240px;">
           <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
-            <h4 style="color:#0F172A; font-family:var(--font-display); font-size:1.15rem; margin:0; font-weight:800;">${c.name}</h4>
-            <span style="background:#E0F2FE; color:#0369A1; font-size:0.72rem; font-weight:700; padding:0.15rem 0.5rem; border-radius:6px; border:1px solid #BAE6FD;">${c.role}</span>
+            <h4 style="color:#0F172A; font-family:var(--font-display); font-size:1.15rem; margin:0; font-weight:800;">${safeName}</h4>
+            <span style="background:#E0F2FE; color:#0369A1; font-size:0.72rem; font-weight:700; padding:0.15rem 0.5rem; border-radius:6px; border:1px solid #BAE6FD;">${safeRole}</span>
           </div>
           <div style="display:flex; flex-wrap:wrap; gap:0.8rem; align-items:center; margin-top:0.4rem; font-size:0.82rem; color:#475569;">
-            <span style="display:inline-flex; align-items:center; gap:0.35rem;">📞 <strong>${c.phone}</strong></span>
-            <span style="display:inline-flex; align-items:center; gap:0.35rem; color:#0284C7; font-weight:700; background:#F0F9FF; padding:0.1rem 0.45rem; border-radius:4px; border:1px solid #BAE6FD;">✉️ <span>${c.email || 'Arenium.official@gmail.com'}</span></span>
-            ${c.dept ? `<span style="display:inline-flex; align-items:center; gap:0.35rem; color:#64748B;">🏢 ${c.dept}</span>` : ''}
+            <span style="display:inline-flex; align-items:center; gap:0.35rem;">📞 <strong>${safePhone}</strong></span>
+            <span style="display:inline-flex; align-items:center; gap:0.35rem; color:#0284C7; font-weight:700; background:#F0F9FF; padding:0.1rem 0.45rem; border-radius:4px; border:1px solid #BAE6FD;">✉️ <span>${safeEmail}</span></span>
+            ${safeDept ? `<span style="display:inline-flex; align-items:center; gap:0.35rem; color:#64748B;">🏢 ${safeDept}</span>` : ''}
           </div>
         </div>
         <div style="display:flex; gap:0.6rem; align-items:center;">
-          <button type="button" class="btn btn-secondary" style="padding:0.45rem 1rem; font-size:0.8rem; font-weight:700; background:rgba(2,132,199,0.1); border:1.5px solid #0284C7; color:#0284C7;" onclick="openAdminCoordinatorEditModal('${c.id}')">
+          <button type="button" class="btn btn-secondary" style="padding:0.45rem 1rem; font-size:0.8rem; font-weight:700; background:rgba(2,132,199,0.1); border:1.5px solid #0284C7; color:#0284C7;" onclick="openAdminCoordinatorEditModal('${safeId}')">
             ✏️ Edit Details / Photo
           </button>
           ${c.id !== "coord-lead" && c.id !== "coord-1" ? `
-            <button type="button" class="btn btn-ghost" style="padding:0.45rem 0.8rem; font-size:0.8rem; color:#EF4444; border:1px solid #FECACA; background:#FEF2F2;" onclick="deleteAdminCoordinator('${c.id}')" title="Delete Coordinator">
+            <button type="button" class="btn btn-ghost" style="padding:0.45rem 0.8rem; font-size:0.8rem; color:#EF4444; border:1px solid #FECACA; background:#FEF2F2;" onclick="deleteAdminCoordinator('${safeId}')" title="Delete Coordinator">
               🗑️
             </button>
           ` : ''}
@@ -5184,93 +5837,111 @@ window.saveAdminCoordinatorProfileModal = async function() {
   const submitBtn = document.querySelector("#admin-coord-profile-form button[type='submit']");
   const origText = submitBtn ? submitBtn.innerHTML : "SAVE COORDINATOR";
 
-  const id = document.getElementById("coord-profile-id").value;
-  const name = document.getElementById("coord-profile-name").value.trim();
-  const role = document.getElementById("coord-profile-role").value.trim();
-  const phone = document.getElementById("coord-profile-phone").value.trim();
-  const email = document.getElementById("coord-profile-email").value.trim() || "Arenium.official@gmail.com";
-  const dept = document.getElementById("coord-profile-dept").value.trim();
-  const photo = document.getElementById("coord-profile-photo").value.trim() || "images/coord-generic.svg";
-
-  if (!name || !phone) {
-    alert("Please enter Coordinator Name and Phone Number.");
-    return;
-  }
-
   if (submitBtn) {
     submitBtn.disabled = true;
     submitBtn.innerHTML = "Syncing to Cloud Atlas...";
   }
 
-  const db = FestDB.getData();
-  if (!db.coordinators) db.coordinators = [];
-
-  let c = db.coordinators.find(x => x.id === id);
-  if (c) {
-    c.name = name;
-    c.role = role;
-    c.phone = phone;
-    c.email = email;
-    c.dept = dept;
-    c.photo = photo;
-  } else {
-    // Add new coordinator
-    const newId = "coord-" + Date.now();
-    db.coordinators.push({
-      id: newId,
-      name,
-      role,
-      phone,
-      email,
-      dept,
-      photo
-    });
-  }
-
-  FestDB.saveData(db, false); // Instant local update
-
   try {
-    await FestDB.pushToCloud(db); // Push directly to MongoDB Atlas
-    alert("Coordinator profile updated successfully and synchronized with Cloud Atlas!");
-  } catch (err) {
-    alert("Saved locally! Cloud sync note: " + err.message);
+    await window.__waitAreniumPendingUploads();
+
+    const id = document.getElementById("coord-profile-id").value;
+    const name = document.getElementById("coord-profile-name").value.trim();
+    const role = document.getElementById("coord-profile-role").value.trim();
+    const phone = document.getElementById("coord-profile-phone").value.trim();
+    const email = document.getElementById("coord-profile-email").value.trim() || "Arenium.official@gmail.com";
+    const dept = document.getElementById("coord-profile-dept").value.trim();
+    const photo = document.getElementById("coord-profile-photo").value.trim() || "images/coord-generic.svg";
+
+    if (!name || !phone) {
+      alert("Please enter Coordinator Name and Phone Number.");
+      return;
+    }
+
+    const db = await FestDB.ensureFreshForEdit();
+    if (!db.coordinators) db.coordinators = [];
+
+    let c = db.coordinators.find(x => x.id === id);
+    if (c) {
+      c.name = name;
+      c.role = role;
+      c.phone = phone;
+      c.email = email;
+      c.dept = dept;
+      if (!(c._slimmedPhoto && photo === "images/coord-generic.svg")) {
+        c.photo = photo;
+        delete c._slimmedPhoto;
+      }
+    } else {
+      // Add new coordinator
+      const newId = "coord-" + Date.now();
+      db.coordinators.push({
+        id: newId,
+        name,
+        role,
+        phone,
+        email,
+        dept,
+        photo
+      });
+    }
+
+    FestDB.saveData(db, false); // Instant local & IndexedDB update
+
+    try {
+      await FestDB.pushToCloud(db); // Push directly to MongoDB Atlas
+      alert("Coordinator profile updated successfully and synchronized with Cloud Atlas!");
+    } catch (err) {
+      alert("Saved locally! Cloud sync note: " + err.message);
+    }
+
+    closeAdminCoordinatorEditModal();
+    renderAdminCoordinators(db);
+    if (typeof renderAdminOverview === "function") renderAdminOverview(db);
+    if (typeof initTeamSections === "function") initTeamSections(db);
   } finally {
     if (submitBtn) {
       submitBtn.disabled = false;
       submitBtn.innerHTML = origText;
     }
   }
-
-  closeAdminCoordinatorEditModal();
-  renderAdminCoordinators(db);
 };
 
 window.deleteAdminCoordinator = async function(id) {
   if (!confirm("Are you sure you want to remove this coordinator?")) return;
-  const db = FestDB.getData();
+  const db = await FestDB.ensureFreshForEdit();
   if (!db.coordinators) return;
   db.coordinators = db.coordinators.filter(c => c.id !== id);
   FestDB.saveData(db, false);
+  let cloudErr = null;
   try {
     await FestDB.pushToCloud(db);
-  } catch (e) {}
+  } catch (e) {
+    cloudErr = e;
+  }
   renderAdminCoordinators(db);
-  alert("Coordinator removed and synced!");
+  if (typeof renderAdminOverview === "function") renderAdminOverview(db);
+  if (typeof initTeamSections === "function") initTeamSections(db);
+  alert(cloudErr ? `Coordinator removed locally. Cloud sync note: ${cloudErr.message}` : "Coordinator removed and synced!");
 };
 
-window.handleAdminCoordProfilePhotoUpload = async function(file) {
-  if (!file) return;
-  try {
-    const dataUrl = await compressAndConvertImage(file, 400, 400, 0.75);
-    const photoInput = document.getElementById("coord-profile-photo");
-    if (photoInput) {
-      photoInput.value = dataUrl;
-      window.updateAdminCoordProfilePhotoPreview(dataUrl);
+window.handleAdminCoordProfilePhotoUpload = function(file) {
+  if (!file) return Promise.resolve("");
+  return window.__trackAreniumUpload((async () => {
+    try {
+      const dataUrl = await compressAndConvertImage(file, 360, 360, 0.75, 55000);
+      const photoInput = document.getElementById("coord-profile-photo");
+      if (photoInput) {
+        photoInput.value = dataUrl;
+        window.updateAdminCoordProfilePhotoPreview(dataUrl);
+      }
+      return dataUrl;
+    } catch (err) {
+      console.error("Photo upload error:", err);
+      alert("Could not process image file: " + (err && err.message ? err.message : "Invalid image"));
+      return "";
     }
-  } catch (err) {
-    console.error("Photo upload error:", err);
-    alert("Could not process image file: " + err.message);
-  }
+  })());
 };
 
 window.updateAdminCoordProfilePhotoPreview = function(url) {
@@ -5291,7 +5962,7 @@ window.editAdminCoordinator = async function(id) {
     window.openAdminCoordinatorEditModal(id);
     return;
   }
-  const db = FestDB.getData();
+  const db = await FestDB.ensureFreshForEdit();
   const c = (db.coordinators || []).find(x => x.id === id);
   if (!c) return;
 
@@ -5318,6 +5989,7 @@ window.editAdminCoordinator = async function(id) {
     alert("Coordinator updated locally. Cloud note: " + e.message);
   }
   renderAdminCoordinators(db);
+  if (typeof renderAdminOverview === "function") renderAdminOverview(db);
 };
 
 function renderAdminLeadership(db) {
@@ -5345,9 +6017,9 @@ function renderAdminLeadership(db) {
   });
 }
 
-window.editAdminLeader = function(id) {
-  const db = FestDB.getData();
-  const l = db.leadership.find(x => x.id === id);
+window.editAdminLeader = async function(id) {
+  const db = await FestDB.ensureFreshForEdit();
+  const l = (db.leadership || []).find(x => x.id === id);
   if (!l) return;
 
   const newName = prompt("Leader Name:", l.name);
@@ -5362,9 +6034,16 @@ window.editAdminLeader = function(id) {
   const newPhoto = prompt("Photo Image URL / Path (e.g. images/Dean Dr.R Mahalakshmi.jpeg):", l.photo);
   if (newPhoto) l.photo = resolveAssetPath(newPhoto.trim(), "images/leader-dean.jpg");
 
-  FestDB.saveData(db);
-  alert("Leadership details updated!");
-  location.reload();
+  await persistAdminSectionUpdate(
+    db,
+    [
+      renderAdminLeadership,
+      typeof initTeamSections === "function" ? initTeamSections : null,
+      typeof initOurTeamPage === "function" ? initOurTeamPage : null
+    ],
+    "Leadership details updated and synced to Cloud Atlas!",
+    "Leadership details updated locally."
+  );
 };
 
 // ==========================================================================
@@ -5520,85 +6199,112 @@ function updateTeamMemberPhotoPreview(url) {
 }
 window.updateTeamMemberPhotoPreview = updateTeamMemberPhotoPreview;
 
-async function handleTeamMemberPhotoUpload(file) {
-  if (!file) return;
-  try {
-    const dataUrl = await compressAndConvertImage(file, 500, 500, 0.82);
-    const photoInput = document.getElementById("team-member-photo");
-    if (photoInput) {
-      photoInput.value = dataUrl;
-      updateTeamMemberPhotoPreview(dataUrl);
+function handleTeamMemberPhotoUpload(file) {
+  if (!file) return Promise.resolve("");
+  return window.__trackAreniumUpload((async () => {
+    try {
+      const dataUrl = await compressAndConvertImage(file, 360, 360, 0.76, 55000);
+      const photoInput = document.getElementById("team-member-photo");
+      if (photoInput) {
+        photoInput.value = dataUrl;
+        updateTeamMemberPhotoPreview(dataUrl);
+      }
+      return dataUrl;
+    } catch (err) {
+      console.error("Team member photo upload error:", err);
+      alert("Could not process uploaded image: " + (err && err.message ? err.message : "Invalid image"));
+      return "";
     }
-  } catch (err) {
-    console.error("Team member photo upload error:", err);
-    alert("Could not process uploaded image: " + err.message);
-  }
+  })());
 }
 window.handleTeamMemberPhotoUpload = handleTeamMemberPhotoUpload;
 
 async function saveAdminTeamMemberModal() {
-  const db = FestDB.getData();
-  if (!Array.isArray(db.team)) {
-    db.team = FestDB.getDefaults().team ? [...FestDB.getDefaults().team] : [];
+  const submitBtn = document.querySelector("#admin-team-member-form button[type='submit']");
+  const origText = submitBtn ? submitBtn.innerHTML : "SAVE MEMBER";
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.innerHTML = "Syncing to Cloud Atlas...";
   }
 
-  const id = document.getElementById("team-member-id") ? document.getElementById("team-member-id").value.trim() : "";
-  const name = document.getElementById("team-member-name") ? document.getElementById("team-member-name").value.trim() : "";
-  const category = document.getElementById("team-member-category") ? document.getElementById("team-member-category").value : "volunteer";
-  const badgeInput = document.getElementById("team-member-badge");
-  const badge = badgeInput ? badgeInput.value.trim() : "";
-  const role = document.getElementById("team-member-role") ? document.getElementById("team-member-role").value.trim() : "";
-  const desc = document.getElementById("team-member-desc") ? document.getElementById("team-member-desc").value.trim() : "";
-  const phone = document.getElementById("team-member-phone") ? document.getElementById("team-member-phone").value.trim() : "";
-  const email = document.getElementById("team-member-email") ? document.getElementById("team-member-email").value.trim() : "";
-  const photo = document.getElementById("team-member-photo") ? document.getElementById("team-member-photo").value.trim() : "";
+  try {
+    await window.__waitAreniumPendingUploads();
 
-  if (!name || !role) {
-    alert("Please provide at least member Name and Role / Designation.");
-    return;
-  }
+    const id = document.getElementById("team-member-id") ? document.getElementById("team-member-id").value.trim() : "";
+    const name = document.getElementById("team-member-name") ? document.getElementById("team-member-name").value.trim() : "";
+    const category = document.getElementById("team-member-category") ? document.getElementById("team-member-category").value : "volunteer";
+    const badgeInput = document.getElementById("team-member-badge");
+    const badge = badgeInput ? badgeInput.value.trim() : "";
+    const role = document.getElementById("team-member-role") ? document.getElementById("team-member-role").value.trim() : "";
+    const desc = document.getElementById("team-member-desc") ? document.getElementById("team-member-desc").value.trim() : "";
+    const phone = document.getElementById("team-member-phone") ? document.getElementById("team-member-phone").value.trim() : "";
+    const email = document.getElementById("team-member-email") ? document.getElementById("team-member-email").value.trim() : "";
+    const photo = document.getElementById("team-member-photo") ? document.getElementById("team-member-photo").value.trim() : "";
 
-  const defaultBadge = getTeamCategoryMeta(category).badgeUpper;
-  const memberPayload = {
-    id: id || `team-mem-${Date.now()}`,
-    name,
-    category,
-    badge: badge || defaultBadge,
-    role,
-    bio: desc,
-    description: desc,
-    phone,
-    email: email || "Arenium.official@gmail.com",
-    photo: photo || "images/coord-generic.svg"
-  };
+    if (!name || !role) {
+      alert("Please provide at least member Name and Role / Designation.");
+      return;
+    }
 
-  if (id) {
-    const idx = db.team.findIndex(x => x.id === id);
-    if (idx !== -1) {
-      db.team[idx] = Object.assign({}, db.team[idx], memberPayload);
+    const db = await FestDB.ensureFreshForEdit();
+    if (!Array.isArray(db.team)) {
+      db.team = FestDB.getDefaults().team ? [...FestDB.getDefaults().team] : [];
+    }
+
+    const defaultBadge = getTeamCategoryMeta(category).badgeUpper;
+    const memberPayload = {
+      id: id || `team-mem-${Date.now()}`,
+      name,
+      category,
+      badge: badge || defaultBadge,
+      role,
+      bio: desc,
+      description: desc,
+      phone,
+      email: email || "Arenium.official@gmail.com",
+      photo: photo || "images/coord-generic.svg"
+    };
+
+    if (id) {
+      const idx = db.team.findIndex(x => x.id === id);
+      if (idx !== -1) {
+        const prev = db.team[idx];
+        const nextMember = Object.assign({}, prev, memberPayload);
+        if (prev && prev._slimmedPhoto && photo === "images/coord-generic.svg") {
+          nextMember._slimmedPhoto = true;
+        } else {
+          delete nextMember._slimmedPhoto;
+        }
+        db.team[idx] = nextMember;
+      } else {
+        db.team.push(memberPayload);
+      }
     } else {
       db.team.push(memberPayload);
     }
-  } else {
-    db.team.push(memberPayload);
-  }
 
-  FestDB.saveData(db, false);
-  if (typeof renderAdminTeam === "function") renderAdminTeam(db);
-  closeAdminTeamMemberModal();
+    FestDB.saveData(db, false);
+    if (typeof renderAdminTeam === "function") renderAdminTeam(db);
+    closeAdminTeamMemberModal();
 
-  try {
-    await FestDB.pushToCloud(db);
-    alert(`Success: ${name} saved and synchronized with Cloud Atlas!`);
-  } catch (e) {
-    alert(`Saved locally! Cloud note: ${e.message}`);
+    try {
+      await FestDB.pushToCloud(db);
+      alert(`Success: ${name} saved and synchronized with Cloud Atlas!`);
+    } catch (e) {
+      alert(`Saved locally! Cloud note: ${e.message}`);
+    }
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.innerHTML = origText;
+    }
   }
 }
 window.saveAdminTeamMemberModal = saveAdminTeamMemberModal;
 
 async function deleteAdminTeamMember(id) {
   if (!id) return;
-  const db = FestDB.getData();
+  const db = await FestDB.ensureFreshForEdit();
   if (!Array.isArray(db.team)) return;
 
   const target = db.team.find(x => x.id === id);
@@ -5616,7 +6322,7 @@ async function deleteAdminTeamMember(id) {
     await FestDB.pushToCloud(db);
     alert(`${name} removed and cloud synchronized.`);
   } catch (e) {
-    alert(`${name} removed locally.`);
+    alert(`${name} removed locally. Cloud note: ${e.message}`);
   }
 }
 window.deleteAdminTeamMember = deleteAdminTeamMember;
@@ -5626,35 +6332,49 @@ function renderAdminAnnouncements(db) {
   const bannerInput = document.getElementById("admin-banner-input");
   const saveBtn = document.getElementById("admin-save-announcements-btn");
 
-  if (tickerInput) tickerInput.value = db.settings.prizePoolText || "";
-  if (bannerInput) bannerInput.value = db.settings.announcement || "";
+  if (tickerInput) tickerInput.value = (db.settings && db.settings.prizePoolText) || "";
+  if (bannerInput) bannerInput.value = (db.settings && db.settings.announcement) || "";
 
   if (saveBtn) {
-    saveBtn.addEventListener("click", () => {
-      db.settings.prizePoolText = tickerInput.value.trim();
-      db.settings.announcement = bannerInput.value.trim();
-      FestDB.saveData(db);
-      alert("Announcements & Ticker updated live!");
-    });
+    saveBtn.onclick = async () => {
+      const latestDb = await FestDB.ensureFreshForEdit();
+      if (!latestDb.settings) latestDb.settings = {};
+      latestDb.settings.prizePoolText = tickerInput ? tickerInput.value.trim() : "";
+      latestDb.settings.announcement = bannerInput ? bannerInput.value.trim() : "";
+      await persistAdminSectionUpdate(
+        latestDb,
+        [typeof initMovingTicker === "function" ? initMovingTicker : null],
+        "Announcements & Ticker updated live and synced to Cloud Atlas!",
+        "Announcements & Ticker updated locally."
+      );
+    };
   }
 }
 
 function renderAdminWinners(db) {
   const publishToggle = document.getElementById("admin-publish-results-toggle");
   if (publishToggle) {
-    publishToggle.checked = !!db.settings.resultsPublished;
-    publishToggle.addEventListener("change", () => {
-      db.settings.resultsPublished = publishToggle.checked;
-      FestDB.saveData(db);
-      alert(publishToggle.checked ? "Official Results are now PUBLISHED on winners.html!" : "Official Results are now HIDDEN on winners.html!");
-    });
+    publishToggle.checked = !!(db.settings && db.settings.resultsPublished);
+    publishToggle.onchange = async () => {
+      const latestDb = await FestDB.ensureFreshForEdit();
+      if (!latestDb.settings) latestDb.settings = {};
+      latestDb.settings.resultsPublished = publishToggle.checked;
+      await persistAdminSectionUpdate(
+        latestDb,
+        [typeof initWinnersPage === "function" ? initWinnersPage : null],
+        publishToggle.checked
+          ? "Official Results are now PUBLISHED on winners.html and synced to Cloud Atlas!"
+          : "Official Results are now HIDDEN on winners.html and synced to Cloud Atlas!",
+        "Results publish setting updated locally."
+      );
+    };
   }
 
   const container = document.getElementById("admin-winners-list");
   if (!container) return;
   container.innerHTML = "";
 
-  db.winners.forEach((w, idx) => {
+  (db.winners || []).forEach((w, idx) => {
     const div = document.createElement("div");
     div.className = "cyber-card";
     div.style.padding = "1rem";
@@ -5676,12 +6396,19 @@ function renderAdminWinners(db) {
 function renderAdminCertificates(db) {
   const publishToggle = document.getElementById("admin-publish-certs-toggle");
   if (publishToggle) {
-    publishToggle.checked = db.settings.certificatesPublished !== false;
-    // Remove old listeners by replacing element or assigning onchange
-    publishToggle.onchange = () => {
-      db.settings.certificatesPublished = publishToggle.checked;
-      FestDB.saveData(db);
-      alert(publishToggle.checked ? "Public Certificate Downloads are now ENABLED on certificate.html!" : "Public Certificate Downloads are now DISABLED.");
+    publishToggle.checked = !(db.settings && db.settings.certificatesPublished === false);
+    publishToggle.onchange = async () => {
+      const latestDb = await FestDB.ensureFreshForEdit();
+      if (!latestDb.settings) latestDb.settings = {};
+      latestDb.settings.certificatesPublished = publishToggle.checked;
+      await persistAdminSectionUpdate(
+        latestDb,
+        [typeof initCertificateSearch === "function" ? initCertificateSearch : null],
+        publishToggle.checked
+          ? "Public Certificate Downloads are now ENABLED on certificate.html and synced to Cloud Atlas!"
+          : "Public Certificate Downloads are now DISABLED and synced to Cloud Atlas.",
+        "Certificate publish setting updated locally."
+      );
     };
   }
 
@@ -5759,19 +6486,54 @@ window.handleAdminCertFileSelect = function(e) {
   if (filesizeSpan) filesizeSpan.textContent = (file.size / 1024).toFixed(1) + " KB";
   if (previewBox) previewBox.style.display = "flex";
 
-  const reader = new FileReader();
-  reader.onload = function(evt) {
-    adminSelectedCertFileBase64 = evt.target.result;
-    if (previewImg) {
-      if (file.type.startsWith("image/")) {
-        previewImg.src = adminSelectedCertFileBase64;
+  if (file.type && file.type.startsWith("image/")) {
+    const compressPromise = compressAndConvertImage(file, 1000, 1000, 0.80, 260000).then(dataUrl => {
+      adminSelectedCertFileBase64 = dataUrl;
+      if (previewImg) {
+        previewImg.src = dataUrl;
         previewImg.style.display = "block";
-      } else {
-        previewImg.style.display = "none";
       }
+      if (filesizeSpan) filesizeSpan.textContent = `${Math.round((dataUrl.length * 0.75) / 1024)} KB (optimized)`;
+    }).catch(err => {
+      adminSelectedCertFileBase64 = "";
+      adminSelectedCertFileName = "";
+      if (previewBox) previewBox.style.display = "none";
+      if (e.target) e.target.value = "";
+      alert("Could not process certificate image: " + err.message);
+    });
+    if (typeof window.__trackAreniumUpload === "function") {
+      window.__trackAreniumUpload(compressPromise);
     }
-  };
-  reader.readAsDataURL(file);
+    return;
+  }
+
+  if (file.size > 1.8 * 1024 * 1024) {
+    alert(`File is ${(file.size / (1024 * 1024)).toFixed(1)}MB. Please upload a file under 1.8MB (or use an external Cloud/Drive URL) so Cloud sync succeeds.`);
+    adminSelectedCertFileBase64 = "";
+    adminSelectedCertFileName = "";
+    if (previewBox) previewBox.style.display = "none";
+    if (e.target) e.target.value = "";
+    return;
+  }
+
+  const readPromise = new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = function(evt) {
+      adminSelectedCertFileBase64 = evt.target.result;
+      if (previewImg) previewImg.style.display = "none";
+      resolve(adminSelectedCertFileBase64);
+    };
+    reader.onerror = function() {
+      adminSelectedCertFileBase64 = "";
+      adminSelectedCertFileName = "";
+      alert("Failed to read certificate file.");
+      resolve("");
+    };
+    reader.readAsDataURL(file);
+  });
+  if (typeof window.__trackAreniumUpload === "function") {
+    window.__trackAreniumUpload(readPromise);
+  }
 };
 
 window.resetAdminCertUpload = function() {
@@ -5783,9 +6545,12 @@ window.resetAdminCertUpload = function() {
   if (fileInput) fileInput.value = "";
 };
 
-window.handleAdminUploadCert = function(e) {
+window.handleAdminUploadCert = async function(e) {
   e.preventDefault();
-  const db = FestDB.getData();
+  if (typeof window.__waitAreniumPendingUploads === "function") {
+    await window.__waitAreniumPendingUploads();
+  }
+  const db = await FestDB.ensureFreshForEdit();
 
   const teamNameInput = document.getElementById("admin-cert-team");
   const recipientInput = document.getElementById("admin-cert-recipient");
@@ -5802,7 +6567,7 @@ window.handleAdminUploadCert = function(e) {
   }
 
   const recipient = recipientInput ? recipientInput.value.trim() : "";
-  const eventName = eventSelect ? eventSelect.value : (db.events[0]?.name || "ARENIUM 27");
+  const eventName = eventSelect ? eventSelect.value : ((db.events && db.events[0]?.name) || "ARENIUM 27");
   const award = awardSelect ? awardSelect.value : "CERTIFICATE OF MERIT & PARTICIPATION";
   const college = collegeInput ? collegeInput.value.trim() || "Presidency University, Bengaluru" : "Presidency University, Bengaluru";
   const certId = idInput && idInput.value.trim() ? idInput.value.trim().toUpperCase() : ("AR27-CRT-" + Math.floor(1000 + Math.random() * 9000));
@@ -5833,19 +6598,17 @@ window.handleAdminUploadCert = function(e) {
     db.certificates.unshift(certRecord);
   }
 
-  FestDB.saveData(db);
-
-  // Update table
-  renderAdminCertificates(db);
-
-  // Reset form
+  // Reset form immediately after copying values
   const form = document.getElementById("admin-upload-cert-form");
   if (form) form.reset();
   resetAdminCertUpload();
 
-  alert(`Certificate (${certId}) for Team "${teamName}" successfully uploaded and published!
-
-Participants can now visit certificate.html, enter "${teamName}", and download their official certificate.`);
+  await persistAdminSectionUpdate(
+    db,
+    [renderAdminCertificates, typeof initCertificateSearch === "function" ? initCertificateSearch : null],
+    `Certificate (${certId}) for Team "${teamName}" successfully uploaded, published & synced to Cloud Atlas!\n\nParticipants can now visit certificate.html, enter "${teamName}", and download their official certificate.`,
+    `Certificate (${certId}) saved locally.`
+  );
 };
 
 window.addNewAdminCertificate = function() {
@@ -5878,20 +6641,23 @@ window.adminPreviewCert = function(id) {
   }
 };
 
-window.deleteAdminCertificate = function(id) {
-  const db = FestDB.getData();
-  if (confirm(`Are you sure you want to delete certificate ${id}?`)) {
-    db.certificates = (db.certificates || []).filter(x => x.id !== id);
-    FestDB.saveData(db);
-    renderAdminCertificates(db);
-  }
+window.deleteAdminCertificate = async function(id) {
+  if (!confirm(`Are you sure you want to delete certificate ${id}?`)) return;
+  const db = await FestDB.ensureFreshForEdit();
+  db.certificates = (db.certificates || []).filter(x => x.id !== id);
+  await persistAdminSectionUpdate(
+    db,
+    [renderAdminCertificates, typeof initCertificateSearch === "function" ? initCertificateSearch : null],
+    null,
+    "Certificate deleted locally."
+  );
 };
 
 
-window.editAdminWinner = function(idx) {
-  const db = FestDB.getData();
-  const w = db.winners[idx];
-  if (!w) return;
+window.editAdminWinner = async function(idx) {
+  const db = await FestDB.ensureFreshForEdit();
+  const w = (db.winners || [])[idx];
+  if (!w || !w.tiers || !w.tiers[0]) return;
 
   const team1 = prompt("1st Place Winner / Team Name:", w.tiers[0]?.team || "");
   if (team1) w.tiers[0].team = team1;
@@ -5902,9 +6668,12 @@ window.editAdminWinner = function(idx) {
   const prize1 = prompt("1st Place Cash Prize:", w.tiers[0]?.prize || "₹10,000");
   if (prize1) w.tiers[0].prize = prize1;
 
-  FestDB.saveData(db);
-  alert("Winner updated!");
-  location.reload();
+  await persistAdminSectionUpdate(
+    db,
+    [renderAdminWinners, typeof initWinnersPage === "function" ? initWinnersPage : null],
+    "Winner updated and synced to Cloud Atlas!",
+    "Winner updated locally."
+  );
 };
 
 function renderAdminSponsors(db) {
@@ -5912,7 +6681,7 @@ function renderAdminSponsors(db) {
   if (!container) return;
   container.innerHTML = "";
 
-  db.sponsors.forEach((s, idx) => {
+  (db.sponsors || []).forEach((s, idx) => {
     const div = document.createElement("div");
     div.className = "cyber-card";
     div.style.padding = "0.8rem 1rem";
@@ -5933,14 +6702,15 @@ function renderAdminSponsors(db) {
   });
 }
 
-window.addNewAdminSponsor = function() {
-  const db = FestDB.getData();
+window.addNewAdminSponsor = async function() {
   const name = prompt("Enter Sponsor Name:");
   if (!name) return;
   const tier = prompt("Enter Sponsor Tier (e.g. Title, Powered By, Gaming Partner, Associate):") || "Associate Sponsor";
   const url = prompt("Enter Website Link:") || "https://presidencyuniversity.in";
   const logo = prompt("Enter Logo Image Path / URL:") || "images/sponsor-1.svg";
 
+  const db = await FestDB.ensureFreshForEdit();
+  if (!Array.isArray(db.sponsors)) db.sponsors = [];
   db.sponsors.push({
     id: "sp-" + Date.now(),
     name,
@@ -5949,14 +6719,17 @@ window.addNewAdminSponsor = function() {
     logo
   });
 
-  FestDB.saveData(db);
-  alert(`Sponsor "${name}" added!`);
-  location.reload();
+  await persistAdminSectionUpdate(
+    db,
+    [renderAdminSponsors, typeof initSponsorsPage === "function" ? initSponsorsPage : null],
+    `Sponsor "${name}" added and synced to Cloud Atlas!`,
+    `Sponsor "${name}" saved locally.`
+  );
 };
 
-window.editAdminSponsor = function(idx) {
-  const db = FestDB.getData();
-  const s = db.sponsors[idx];
+window.editAdminSponsor = async function(idx) {
+  const db = await FestDB.ensureFreshForEdit();
+  const s = (db.sponsors || [])[idx];
   if (!s) return;
 
   const name = prompt("Sponsor Name:", s.name);
@@ -5971,18 +6744,27 @@ window.editAdminSponsor = function(idx) {
   const logo = prompt("Logo Image Path / URL:", s.logo);
   if (logo) s.logo = logo;
 
-  FestDB.saveData(db);
-  alert("Sponsor updated!");
-  location.reload();
+  await persistAdminSectionUpdate(
+    db,
+    [renderAdminSponsors, typeof initSponsorsPage === "function" ? initSponsorsPage : null],
+    "Sponsor updated and synced to Cloud Atlas!",
+    "Sponsor updated locally."
+  );
 };
 
-window.deleteAdminSponsor = function(idx) {
-  const db = FestDB.getData();
-  if (confirm(`Delete sponsor "${db.sponsors[idx]?.name}"?`)) {
-    db.sponsors.splice(idx, 1);
-    FestDB.saveData(db);
-    location.reload();
-  }
+window.deleteAdminSponsor = async function(idx) {
+  const currentDb = FestDB.getData();
+  const targetName = (currentDb.sponsors && currentDb.sponsors[idx]) ? currentDb.sponsors[idx].name : "";
+  if (!confirm(`Delete sponsor "${targetName}"?`)) return;
+  const db = await FestDB.ensureFreshForEdit();
+  if (!Array.isArray(db.sponsors) || !db.sponsors[idx]) return;
+  db.sponsors.splice(idx, 1);
+  await persistAdminSectionUpdate(
+    db,
+    [renderAdminSponsors, typeof initSponsorsPage === "function" ? initSponsorsPage : null],
+    "Sponsor removed and synced to Cloud Atlas!",
+    "Sponsor removed locally."
+  );
 };
 
 function renderAdminGallery(db) {
@@ -5990,7 +6772,7 @@ function renderAdminGallery(db) {
   if (!container) return;
   container.innerHTML = "";
 
-  db.gallery.forEach((g, idx) => {
+  (db.gallery || []).forEach((g, idx) => {
     const div = document.createElement("div");
     div.className = "cyber-card";
     div.style.padding = "0.8rem 1rem";
@@ -6011,13 +6793,14 @@ function renderAdminGallery(db) {
   });
 }
 
-window.addNewAdminGalleryPhoto = function() {
-  const db = FestDB.getData();
+window.addNewAdminGalleryPhoto = async function() {
   const title = prompt("Photo Title (e.g. Hackathon Finalists):");
   if (!title) return;
   const tag = prompt("Category Tag (e.g. Esports, Stage, Crowds):") || "Fest Moment";
   const src = prompt("Photo Image URL / Path (e.g. images/gallery-1.svg or direct URL):") || "images/gallery-1.svg";
 
+  const db = await FestDB.ensureFreshForEdit();
+  if (!Array.isArray(db.gallery)) db.gallery = [];
   db.gallery.push({
     id: "g-" + Date.now(),
     title,
@@ -6025,18 +6808,27 @@ window.addNewAdminGalleryPhoto = function() {
     src
   });
 
-  FestDB.saveData(db);
-  alert("Gallery photo added!");
-  location.reload();
+  await persistAdminSectionUpdate(
+    db,
+    [renderAdminGallery, typeof initGalleryPage === "function" ? initGalleryPage : null],
+    "Gallery photo added and synced to Cloud Atlas!",
+    "Gallery photo added locally."
+  );
 };
 
-window.deleteAdminGalleryPhoto = function(idx) {
-  const db = FestDB.getData();
-  if (confirm(`Remove photo "${db.gallery[idx]?.title}"?`)) {
-    db.gallery.splice(idx, 1);
-    FestDB.saveData(db);
-    location.reload();
-  }
+window.deleteAdminGalleryPhoto = async function(idx) {
+  const currentDb = FestDB.getData();
+  const targetTitle = (currentDb.gallery && currentDb.gallery[idx]) ? currentDb.gallery[idx].title : "";
+  if (!confirm(`Remove photo "${targetTitle}"?`)) return;
+  const db = await FestDB.ensureFreshForEdit();
+  if (!Array.isArray(db.gallery) || !db.gallery[idx]) return;
+  db.gallery.splice(idx, 1);
+  await persistAdminSectionUpdate(
+    db,
+    [renderAdminGallery, typeof initGalleryPage === "function" ? initGalleryPage : null],
+    "Gallery photo removed and synced to Cloud Atlas!",
+    "Gallery photo removed locally."
+  );
 };
 
 function renderAdminSettings(db) {
@@ -6206,7 +6998,7 @@ function renderAdminSettings(db) {
 
   if (saveBtn) {
     saveBtn.onclick = async () => {
-      const latestDb = FestDB.getData();
+      const latestDb = await FestDB.ensureFreshForEdit();
       const gInternal = gatewayUrlInternalInp ? gatewayUrlInternalInp.value.trim() : "";
       const gExternal = gatewayUrlExternalInp ? gatewayUrlExternalInp.value.trim() : "";
       const gGuest = gatewayUrlGuestInp ? gatewayUrlGuestInp.value.trim() : "";
@@ -6509,7 +7301,7 @@ function renderAdminRegistrations(db) {
   // Save Portal Configuration Button
   if (saveBtn) {
     saveBtn.onclick = async () => {
-      const latestDb = FestDB.getData();
+      const latestDb = await FestDB.ensureFreshForEdit();
       const updatedFees = {};
       document.querySelectorAll(".reg-fee-input").forEach(inp => {
         updatedFees[inp.dataset.evId] = inp.value.trim();
@@ -6736,7 +7528,7 @@ window.setAdminRegStatus = async function(regId, newStatus) {
     if (newStatus === "Confirmed") {
       item.verifiedAt = new Date().toISOString();
     }
-    FestDB.saveData(db);
+    FestDB.saveData(db, false);
     renderAdminRegistrations(db);
     if (typeof renderAdminOverview === "function") renderAdminOverview(db);
 
@@ -6761,7 +7553,7 @@ window.deleteAdminRegistration = async function(regId) {
   const db = FestDB.getData();
   if (!db.registrations) return;
   db.registrations = db.registrations.filter(r => !r.id || r.id.toUpperCase() !== String(regId).toUpperCase());
-  FestDB.saveData(db);
+  FestDB.saveData(db, false);
   renderAdminRegistrations(db);
   if (typeof renderAdminOverview === "function") renderAdminOverview(db);
 
@@ -6798,7 +7590,7 @@ window.batchApproveAllPendingPayments = async function() {
     r.paymentVerified = true;
     r.verifiedAt = new Date().toISOString();
   });
-  FestDB.saveData(db);
+  FestDB.saveData(db, false);
   renderAdminRegistrations(db);
   if (typeof renderAdminOverview === "function") renderAdminOverview(db);
 
@@ -6923,7 +7715,7 @@ window.importRegistrationsFromExcelFile = function(inputEl) {
         }
       });
 
-      FestDB.saveData(db);
+      FestDB.saveData(db, false);
       renderAdminRegistrations(db);
       if (typeof renderAdminOverview === "function") renderAdminOverview(db);
 
@@ -7147,7 +7939,7 @@ window.openManualRegModal = function() {
   };
 
   db.registrations.unshift(newReg);
-  FestDB.saveData(db);
+  FestDB.saveData(db, false);
   renderAdminRegistrations(db);
   renderAdminOverview(db);
 

@@ -1554,7 +1554,7 @@
   <!-- Scripts -->
   <script src="js/xlsx.full.min.js"></script>
   <script src="js/qrcode.min.js"></script>
-  <script src="js/main.js?v=2027_SCANNER_V71"></script>
+  <script src="js/main.js?v=2027_PERMANENT_SYNC_V75"></script>
   <script>
     // Live Registration Page Controller
     document.addEventListener("DOMContentLoaded", () => {
@@ -5394,11 +5394,11 @@
             console.warn("Network dispatch error:", netErr);
           }
 
-          // Save into FestDB
+          // Save into FestDB (registrations only — never push FestDB festConfig from public student traffic)
           const currentDB = FestDB.getData();
           if (!currentDB.registrations) currentDB.registrations = [];
           currentDB.registrations.unshift(newRegistration);
-          FestDB.saveData(currentDB);
+          FestDB.saveData(currentDB, false);
 
           // For security, show Pending Verification Receipt! Pass only unlocks upon admin approval
           showRegistrationPendingReceipt(newRegistration);

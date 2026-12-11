@@ -998,8 +998,26 @@
             if (typeof window.syncWithCoreBackend === "function") window.syncWithCoreBackend({ silent: true }).catch(function(){});
           } else if (targetTabId === "tab-scanner") {
             if (typeof window.syncWithCoreBackend === "function") window.syncWithCoreBackend({ silent: true }).catch(function(){});
+          } else if (targetTabId === "tab-schedule") {
+            if (typeof renderAdminSchedule === "function") renderAdminSchedule(db);
+          } else if (targetTabId === "tab-coords") {
+            if (typeof renderAdminCoordinators === "function") renderAdminCoordinators(db);
+          } else if (targetTabId === "tab-leadership") {
+            if (typeof renderAdminLeadership === "function") renderAdminLeadership(db);
           } else if (targetTabId === "tab-our-team") {
             if (typeof renderAdminTeam === "function") renderAdminTeam(db);
+          } else if (targetTabId === "tab-winners") {
+            if (typeof renderAdminWinners === "function") renderAdminWinners(db);
+          } else if (targetTabId === "tab-certificates") {
+            if (typeof renderAdminCertificates === "function") renderAdminCertificates(db);
+          } else if (targetTabId === "tab-announcements") {
+            if (typeof renderAdminAnnouncements === "function") renderAdminAnnouncements(db);
+          } else if (targetTabId === "tab-sponsors") {
+            if (typeof renderAdminSponsors === "function") renderAdminSponsors(db);
+          } else if (targetTabId === "tab-gallery") {
+            if (typeof renderAdminGallery === "function") renderAdminGallery(db);
+          } else if (targetTabId === "tab-settings") {
+            if (typeof renderAdminSettings === "function") renderAdminSettings(db);
           } else if (targetTabId === "tab-overview") {
             if (typeof renderAdminOverview === "function") renderAdminOverview(db);
           }
@@ -2548,7 +2566,7 @@
   <script src="js/xlsx.full.min.js"></script>
   <script src="js/html5-qrcode.min.js"></script>
   <script src="js/qrcode.min.js"></script>
-  <script src="js/main.js?v=2027_SCANNER_V73"></script>
+  <script src="js/main.js?v=2027_PERMANENT_SYNC_V75"></script>
   <!-- ========================================================================
        PAYMENT PROOF PREVIEW MODAL
        ======================================================================== -->
@@ -2696,7 +2714,7 @@
             <input type="text" id="edit-event-poster" class="admin-input" placeholder="e.g. images/events/tech-odyssey.svg or click Upload Poster" style="flex: 1;" oninput="updateEventPosterPreview(this.value)">
             <label class="btn btn-secondary" style="margin: 0; padding: 0.55rem 1rem; font-size: 0.78rem; cursor: pointer; white-space: nowrap; background: #0284C7; border-color: #0284C7; color: #FFF; font-weight: 800; border-radius: 8px;">
               Upload Poster
-              <input type="file" id="edit-event-poster-file" accept="image/*" style="display: none;" onchange="handleAdminPosterUpload(this.files[0])">
+              <input type="file" id="edit-event-poster-file" accept="image/*" style="display: none;" onchange="handleAdminPosterUpload(this.files[0]); this.value='';">
             </label>
           </div>
           <div id="edit-event-poster-preview-wrap" style="display: none; align-items: center; gap: 0.8rem; background: #FFFFFF; border: 1px solid #E2E8F0; padding: 0.5rem; border-radius: 8px;">
@@ -2977,7 +2995,7 @@
             <input type="text" id="team-member-photo" class="admin-input" placeholder="e.g. images/Kaushal.jpeg or click Upload Photo" style="flex: 1;" oninput="updateTeamMemberPhotoPreview(this.value)">
             <label class="btn btn-secondary" style="margin: 0; padding: 0.55rem 1rem; font-size: 0.78rem; cursor: pointer; white-space: nowrap; background: #0284C7; border-color: #0284C7; color: #FFF; font-weight: 800; border-radius: 8px;">
               Upload Photo
-              <input type="file" id="team-member-photo-file" accept="image/*" style="display: none;" onchange="handleTeamMemberPhotoUpload(this.files[0])">
+              <input type="file" id="team-member-photo-file" accept="image/*" style="display: none;" onchange="handleTeamMemberPhotoUpload(this.files[0]); this.value='';">
             </label>
           </div>
           <div id="team-member-photo-preview-wrap" style="display: none; align-items: center; gap: 0.8rem; background: #FFFFFF; border: 1px solid #E2E8F0; padding: 0.5rem; border-radius: 8px;">
@@ -3076,7 +3094,7 @@
               <input type="text" id="coord1-photo" class="admin-input" placeholder="e.g. images/Kaushal.jpeg or click Upload" style="flex: 1;" oninput="updateCoordPhotoPreview(1, this.value)">
               <label class="btn btn-secondary" style="margin: 0; padding: 0.5rem 0.9rem; font-size: 0.75rem; cursor: pointer; white-space: nowrap; background: #0284C7; border-color: #0284C7; color: #FFF; font-weight: 700; border-radius: 8px;">
                 Upload File
-                <input type="file" id="coord1-file-input" accept="image/*" style="display: none;" onchange="handleAdminPhotoUpload(1, this.files[0])">
+                <input type="file" id="coord1-file-input" accept="image/*" style="display: none;" onchange="handleAdminPhotoUpload(1, this.files[0]); this.value='';">
               </label>
             </div>
             <div id="coord1-photo-preview-wrap" style="display: none; margin-top: 0.4rem; align-items: center; gap: 0.6rem;">
@@ -3137,7 +3155,7 @@
                 <input type="text" id="coord2-photo" class="admin-input" placeholder="e.g. images/Vimal.png or click Upload" style="flex: 1;" oninput="updateCoordPhotoPreview(2, this.value)">
                 <label class="btn btn-secondary" style="margin: 0; padding: 0.5rem 0.9rem; font-size: 0.75rem; cursor: pointer; white-space: nowrap; background: #0284C7; border-color: #0284C7; color: #FFF; font-weight: 700; border-radius: 8px;">
                   Upload File
-                  <input type="file" id="coord2-file-input" accept="image/*" style="display: none;" onchange="handleAdminPhotoUpload(2, this.files[0])">
+                  <input type="file" id="coord2-file-input" accept="image/*" style="display: none;" onchange="handleAdminPhotoUpload(2, this.files[0]); this.value='';">
                 </label>
               </div>
               <div id="coord2-photo-preview-wrap" style="display: none; margin-top: 0.4rem; align-items: center; gap: 0.6rem;">
@@ -3199,7 +3217,7 @@
                 <input type="text" id="coord3-photo" class="admin-input" placeholder="e.g. images/Ashlin Siddharth.png or click Upload" style="flex: 1;" oninput="updateCoordPhotoPreview(3, this.value)">
                 <label class="btn btn-secondary" style="margin: 0; padding: 0.5rem 0.9rem; font-size: 0.75rem; cursor: pointer; white-space: nowrap; background: #0284C7; border-color: #0284C7; color: #FFF; font-weight: 700; border-radius: 8px;">
                   Upload File
-                  <input type="file" id="coord3-file-input" accept="image/*" style="display: none;" onchange="handleAdminPhotoUpload(3, this.files[0])">
+                  <input type="file" id="coord3-file-input" accept="image/*" style="display: none;" onchange="handleAdminPhotoUpload(3, this.files[0]); this.value='';">
                 </label>
               </div>
               <div id="coord3-photo-preview-wrap" style="display: none; margin-top: 0.4rem; align-items: center; gap: 0.6rem;">
@@ -3282,7 +3300,7 @@
             <input type="text" id="coord-profile-photo" class="admin-input" placeholder="e.g. images/Kaushal.jpeg or click Upload Photo" style="flex: 1;" oninput="updateAdminCoordProfilePhotoPreview(this.value)">
             <label class="btn btn-secondary" style="margin: 0; padding: 0.55rem 1rem; font-size: 0.78rem; cursor: pointer; white-space: nowrap; background: #0284C7; border-color: #0284C7; color: #FFF; font-weight: 800; border-radius: 8px;">
               Upload Photo
-              <input type="file" id="coord-profile-photo-file" accept="image/*" style="display: none;" onchange="handleAdminCoordProfilePhotoUpload(this.files[0])">
+              <input type="file" id="coord-profile-photo-file" accept="image/*" style="display: none;" onchange="handleAdminCoordProfilePhotoUpload(this.files[0]); this.value='';">
             </label>
           </div>
           <div id="coord-profile-photo-preview-wrap" style="display: none; align-items: center; gap: 0.8rem; background: #FFFFFF; border: 1px solid #E2E8F0; padding: 0.6rem; border-radius: 8px;">
