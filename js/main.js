@@ -24,11 +24,13 @@ function resolveAssetPath(path, fallback = "images/coord-generic.svg") {
 window.resolveAssetPath = resolveAssetPath;
 
 // Global backend endpoints (Localhost vs Production Vercel on MongoDB Atlas with automatic failover)
-window.CORE_BACKEND_ENDPOINTS = (
-  (typeof window !== "undefined" && (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"))
-    ? ["http://localhost:5000/api", "https://arenium-27-core.vercel.app/api"]
-    : ["https://arenium-27-core.vercel.app/api", "http://localhost:5000/api"]
-);
+const _areniumIsLocalHost = typeof window !== "undefined" && (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
+const _areniumIsHttps = typeof window !== "undefined" && window.location && window.location.protocol === "https:";
+window.CORE_BACKEND_ENDPOINTS = _areniumIsLocalHost
+  ? ["http://localhost:5000/api", "https://arenium-27-core.vercel.app/api"]
+  : (_areniumIsHttps
+      ? ["https://arenium-27-core.vercel.app/api"]
+      : ["https://arenium-27-core.vercel.app/api", "http://localhost:5000/api"]);
 window.CORE_BACKEND_URL = window.CORE_BACKEND_URL || window.CORE_BACKEND_ENDPOINTS[0];
 
 window.coreApiFetch = async function(endpoint, options = {}) {
@@ -38,12 +40,15 @@ window.coreApiFetch = async function(endpoint, options = {}) {
     : window.CORE_BACKEND_ENDPOINTS;
 
   let lastErr = null;
-  for (const base of bases) {
+  let lastRes = null;
+  for (let i = 0; i < bases.length; i++) {
+    const base = bases[i];
+    const hasFallback = i < bases.length - 1;
     const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
     const isLocalHostBase = base.includes("localhost") || base.includes("127.0.0.1");
-    const timer = (controller && isLocalHostBase)
-      ? setTimeout(() => controller.abort(), 2200)
-      : null;
+    const methodUpper = String(options.method || "GET").toUpperCase();
+    const timeoutMs = isLocalHostBase ? 2200 : (methodUpper === "POST" ? 35000 : 18000);
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
 
     try {
       const fetchOpts = { ...options };
@@ -52,16 +57,20 @@ window.coreApiFetch = async function(endpoint, options = {}) {
       }
       const res = await fetch(`${base}${path}`, fetchOpts);
       if (timer) clearTimeout(timer);
-      if (res.ok || res.status === 400 || res.status === 403 || res.status === 404) {
-        window.__areniumCoreActiveBase = base;
-        window.CORE_BACKEND_URL = base;
+      if (res.ok || res.status < 500 || !hasFallback) {
+        if (res.ok || res.status === 400 || res.status === 403 || res.status === 404) {
+          window.__areniumCoreActiveBase = base;
+          window.CORE_BACKEND_URL = base;
+        }
         return res;
       }
+      lastRes = res;
     } catch (err) {
       if (timer) clearTimeout(timer);
       lastErr = err;
     }
   }
+  if (lastRes) return lastRes;
   throw lastErr || new Error("ARENIUM CORE backend server unreachable");
 };
 
@@ -129,6 +138,7 @@ const FestDB = {
   IDB_NAME: "arenium_fest_idb_v1",
   IDB_STORE: "fest_state",
   IDB_KEY: "primary",
+  MAX_CLOUD_PAYLOAD_BYTES: 4350000,
   _memoryCache: null,
   _idbHydrated: false,
   _idbHydratePromise: null,
@@ -1578,7 +1588,7 @@ const FestDB = {
     return this._idbHydratePromise;
   },
 
-  async ensureFreshForEdit(timeoutMs = 2500) {
+  async ensureFreshForEdit(timeoutMs = 10000) {
     try { await this.hydrateFromIndexedDB(); } catch (_) {}
     if (!this._cloudSyncDone && this._initialPullPromise) {
       try {
@@ -1698,6 +1708,68 @@ const FestDB = {
     }
   },
 
+  checkCloudPayloadBudget(candidateData) {
+    const payload = this._prepareCloudPayload(candidateData || this.getData());
+    const bodyStr = JSON.stringify({ festConfig: payload });
+    const bytes = bodyStr.length;
+    const limitBytes = this.MAX_CLOUD_PAYLOAD_BYTES || 4350000;
+
+    const heavyItems = [];
+    const s = payload.settings || {};
+    if (s.registrationManualPdf) {
+      heavyItems.push({ label: `Registration Manual PDF (${s.registrationManualPdfName || "PDF"})`, bytes: s.registrationManualPdf.length });
+    }
+    if (s.rulebookPdf) {
+      heavyItems.push({ label: `Master Rulebook PDF (${s.rulebookPdfName || "PDF"})`, bytes: s.rulebookPdf.length });
+    }
+    let coordPhotosBytes = 0;
+    (payload.events || []).forEach(ev => {
+      if (ev.rulebookPdf) {
+        heavyItems.push({ label: `${ev.name || ev.id} Rulebook PDF`, bytes: ev.rulebookPdf.length });
+      }
+      if (ev.poster && String(ev.poster).startsWith("data:")) {
+        heavyItems.push({ label: `${ev.name || ev.id} Poster`, bytes: ev.poster.length });
+      }
+      if (Array.isArray(ev.coordinators)) {
+        ev.coordinators.forEach(c => {
+          if (c && c.photo && String(c.photo).startsWith("data:")) {
+            coordPhotosBytes += c.photo.length;
+          }
+        });
+      }
+    });
+    if (coordPhotosBytes > 0) {
+      heavyItems.push({ label: "Event Coordinator Photos", bytes: coordPhotosBytes });
+    }
+    const teamBytes = (payload.team || []).reduce((sum, m) => sum + ((m && m.photo && String(m.photo).startsWith("data:")) ? m.photo.length : 0), 0);
+    if (teamBytes > 0) {
+      heavyItems.push({ label: "Our Team Photos", bytes: teamBytes });
+    }
+    heavyItems.sort((a, b) => b.bytes - a.bytes);
+
+    return {
+      ok: bytes <= limitBytes,
+      bytes,
+      bodyStr,
+      limitBytes,
+      remainingBytes: Math.max(0, limitBytes - bytes),
+      topHeavyText: heavyItems.slice(0, 4).map(h => `• ${h.label}: ${(h.bytes / (1000 * 1000)).toFixed(2)} MB`).join("\n")
+    };
+  },
+
+  _formatCloudLimitError(budget, actionLabel) {
+    const totalMb = ((budget && budget.bytes ? budget.bytes : 0) / (1000 * 1000)).toFixed(2);
+    const limitMb = ((budget && budget.limitBytes ? budget.limitBytes : 4350000) / (1000 * 1000)).toFixed(2);
+    const lines = [
+      `Cloud sync limit exceeded${actionLabel ? ` (${actionLabel})` : ""}: total fest configuration is ${totalMb} MB, which exceeds Cloud API's ${limitMb} MB safe limit (Vercel 4.50 MB hard cap).`
+    ];
+    if (budget && budget.topHeavyText) {
+      lines.push(`\nHeaviest stored items:\n${budget.topHeavyText}`);
+    }
+    lines.push(`\nCompress the PDF or upload it to Google Drive and paste the link in the 'External Cloud / Google Drive Link' field instead.`);
+    return lines.join("\n");
+  },
+
   pushToCloud(data) {
     const runPush = () => this._pushToCloudImpl(data);
     const queued = this._pushQueue.then(runPush, runPush);
@@ -1706,6 +1778,7 @@ const FestDB = {
   },
 
   async _pushToCloudImpl(data) {
+    let payloadBytes = 0;
     try {
       let targetData = data || this.getData();
       if (targetData && targetData.__slimmedAssets) {
@@ -1727,20 +1800,20 @@ const FestDB = {
         } catch (_) {}
       }
 
-      const payload = this._prepareCloudPayload(targetData);
-      const bodyStr = JSON.stringify({ festConfig: payload });
-      if (bodyStr.length > 4.45 * 1024 * 1024) {
-        throw new Error(`Configuration payload (${(bodyStr.length / (1024 * 1024)).toFixed(2)}MB) exceeds Cloud API's 4.5MB limit. Replace large embedded PDFs/posters with Google Drive links or smaller images.`);
+      const budget = this.checkCloudPayloadBudget(targetData);
+      payloadBytes = budget.bytes;
+      if (!budget.ok) {
+        throw new Error(this._formatCloudLimitError(budget));
       }
 
       const res = await window.coreApiFetch("/fest-config", {
         method: "POST",
         headers: { "Content-Type": "application/json", "Cache-Control": "no-cache" },
-        body: bodyStr
+        body: budget.bodyStr
       });
       if (!res.ok) {
         if (res.status === 413) {
-          throw new Error("Payload exceeds Cloud API limit (~4.5MB). Please upload a smaller PDF (under 2.2MB) or paste a Google Drive / Cloud PDF link.");
+          throw new Error(this._formatCloudLimitError(budget, "HTTP 413"));
         }
         const errText = await res.text().catch(() => "");
         let errMsg = `Cloud server returned HTTP ${res.status}`;
@@ -1760,6 +1833,10 @@ const FestDB = {
       throw new Error((json && (json.error || json.message)) || "Cloud sync rejected update.");
     } catch (err) {
       console.warn("[FestDB] Cloud push warning:", err);
+      if (err && (err.name === "AbortError" || err.name === "TypeError" || /Failed to fetch|NetworkError/i.test(err.message || ""))) {
+        const mbText = payloadBytes ? ` (${(payloadBytes / (1000 * 1000)).toFixed(2)} MB payload)` : "";
+        throw new Error(`Could not reach Cloud Atlas${mbText}: network/timeout or Cloud API rejected oversized request. Check your connection or use a smaller PDF / Google Drive link.`);
+      }
       throw err;
     }
   },
@@ -4856,38 +4933,58 @@ window.saveAdminEditEventModal = async function() {
   const ev = (db.events || []).find(e => e.id === id);
   if (!ev) return;
 
-  ev.name = name;
-  if (cat) ev.category = cat;
-  if (prize) ev.prize = prize;
-  if (desc) {
-    ev.description = desc;
-    ev.tagline = desc;
-  }
-  if (poster) ev.poster = poster;
-  if (venue !== undefined) {
-    ev.venue = venue;
-    syncEventVenueToSchedule(db, ev.id, ev.name, ev.venue);
-  }
-  if (date !== undefined) ev.date = date;
-  if (time !== undefined) ev.time = time;
-
-  // Save Event Rulebook Configuration
   const rbPdf = document.getElementById("edit-event-rulebook-pdf")?.value;
   const rbPdfName = document.getElementById("edit-event-rulebook-pdf")?.getAttribute("data-filename");
   const rbUrl = document.getElementById("edit-event-rulebook-url")?.value.trim();
 
+  const candidateEv = { ...ev };
+  candidateEv.name = name;
+  if (cat) candidateEv.category = cat;
+  if (prize) candidateEv.prize = prize;
+  if (desc) {
+    candidateEv.description = desc;
+    candidateEv.tagline = desc;
+  }
+  if (poster) candidateEv.poster = poster;
+  if (venue !== undefined) candidateEv.venue = venue;
+  if (date !== undefined) candidateEv.date = date;
+  if (time !== undefined) candidateEv.time = time;
   if (rbPdf) {
-    ev.rulebookPdf = rbPdf;
-    if (rbPdfName) ev.rulebookPdfName = rbPdfName;
+    candidateEv.rulebookPdf = rbPdf;
+    if (rbPdfName) candidateEv.rulebookPdfName = rbPdfName;
   } else {
+    delete candidateEv.rulebookPdf;
+    delete candidateEv.rulebookPdfName;
+  }
+  if (rbUrl) {
+    candidateEv.rulebookUrl = rbUrl;
+  } else {
+    delete candidateEv.rulebookUrl;
+  }
+
+  const hasNewEmbeddedMedia = Boolean(
+    (rbPdf && rbPdf !== (ev.rulebookPdf || "")) ||
+    (poster && String(poster).startsWith("data:") && poster !== (ev.poster || ""))
+  );
+  if (hasNewEmbeddedMedia) {
+    const candidateDb = { ...db, events: (db.events || []).map(e => e.id === ev.id ? candidateEv : e) };
+    const budget = FestDB.checkCloudPayloadBudget(candidateDb);
+    if (!budget.ok) {
+      alert(FestDB._formatCloudLimitError(budget, `updating "${name}"`));
+      return;
+    }
+  }
+
+  Object.assign(ev, candidateEv);
+  if (!rbPdf) {
     delete ev.rulebookPdf;
     delete ev.rulebookPdfName;
   }
-
-  if (rbUrl) {
-    ev.rulebookUrl = rbUrl;
-  } else {
+  if (!rbUrl) {
     delete ev.rulebookUrl;
+  }
+  if (venue !== undefined) {
+    syncEventVenueToSchedule(db, ev.id, ev.name, ev.venue);
   }
 
   FestDB.saveData(db, false);
@@ -5137,9 +5234,9 @@ window.handleMasterRulebookUpload = async function(file) {
     return;
   }
 
-  const maxBytes = 10 * 1024 * 1024; // 10MB
+  const maxBytes = 3.2 * 1024 * 1024; // ~4.3MB Base64 cannot exceed Vercel's 4.5MB Cloud API limit
   if (file.size > maxBytes) {
-    alert(`File is ${(file.size / (1024 * 1024)).toFixed(1)}MB. To prevent browser memory and storage limits, please choose a PDF under 10MB or paste a direct Google Drive link.`);
+    alert(`File is ${(file.size / (1024 * 1024)).toFixed(2)}MB. Direct PDF uploads must be under 3.2MB (remaining Cloud budget also depends on existing PDFs/posters). Compress the PDF or paste a direct Google Drive link instead.`);
     return;
   }
 
@@ -5151,6 +5248,17 @@ window.handleMasterRulebookUpload = async function(file) {
     try {
       const dataUrl = e.target.result;
       const db = await FestDB.ensureFreshForEdit();
+      const candidateSettings = {
+        ...(db.settings || {}),
+        rulebookPdf: dataUrl,
+        rulebookPdfName: file.name
+      };
+      const budget = FestDB.checkCloudPayloadBudget({ ...db, settings: candidateSettings });
+      if (!budget.ok) {
+        alert(FestDB._formatCloudLimitError(budget, `uploading "${file.name}"`));
+        return;
+      }
+
       if (!db.settings) db.settings = {};
       db.settings.rulebookPdf = dataUrl;
       db.settings.rulebookPdfName = file.name;
@@ -5282,20 +5390,26 @@ window.handleRegistrationManualUpload = async function(file) {
     try {
       const dataUrl = e.target.result;
       const db = await FestDB.ensureFreshForEdit();
+      const candidateRegConfig = { ...((db.settings && db.settings.registrationConfig) || {}) };
+      delete candidateRegConfig.manualPdf;
+      const candidateSettings = {
+        ...(db.settings || {}),
+        registrationManualPdf: dataUrl,
+        registrationManualPdfName: file.name,
+        registrationConfig: candidateRegConfig
+      };
+      const budget = FestDB.checkCloudPayloadBudget({ ...db, settings: candidateSettings });
+      if (!budget.ok) {
+        alert(FestDB._formatCloudLimitError(budget, `uploading "${file.name}"`));
+        return;
+      }
+
       if (!db.settings) db.settings = {};
       if (!db.settings.registrationConfig) db.settings.registrationConfig = {};
       db.settings.registrationManualPdf = dataUrl;
       db.settings.registrationManualPdfName = file.name;
       delete db.settings.registrationConfig.manualPdf;
       if (db.__slimmedAssets) delete db.__slimmedAssets.registrationManualPdf;
-
-      const estPayloadSize = JSON.stringify({
-        festConfig: FestDB._prepareCloudPayload(db)
-      }).length;
-      if (estPayloadSize > 4.25 * 1024 * 1024) {
-        alert(`Total fest configuration size (${(estPayloadSize / (1024 * 1024)).toFixed(2)}MB) exceeds Cloud API's 4.5MB limit because an existing Rulebook PDF or assets are also stored.\n\nPlease use a smaller PDF or paste a Google Drive / Cloud PDF link below instead.`);
-        return;
-      }
 
       document.querySelectorAll(".reg-manual-status-badge-sync").forEach(b => {
         b.style.background = "#FEF3C7";
@@ -5509,57 +5623,95 @@ window.handleAdminEventRulebookFileUpload = function(file, context = 'quick-moda
     alert("Please select a valid PDF file (.pdf).");
     return;
   }
-  const maxBytes = 10 * 1024 * 1024;
+  const maxBytes = 3.2 * 1024 * 1024;
   if (file.size > maxBytes) {
-    alert(`File is ${(file.size / (1024 * 1024)).toFixed(1)}MB. To prevent browser memory issues, please upload a PDF under 10MB or paste a Google Drive link.`);
+    alert(`File is ${(file.size / (1024 * 1024)).toFixed(2)}MB. Direct PDF uploads must be under 3.2MB (remaining Cloud budget also depends on existing PDFs/posters).\n\nPlease compress the PDF or paste a Google Drive link instead.`);
     return;
   }
 
-  const reader = new FileReader();
-  reader.onerror = function() { alert("Error reading PDF file."); };
-  reader.onload = function(e) {
-    const dataUrl = e.target.result;
-    if (context === 'quick-modal') {
-      const dataPdfEl = document.getElementById("event-rulebook-data-pdf");
-      const fileInfoEl = document.getElementById("event-rulebook-modal-file-info");
-      const statusEl = document.getElementById("event-rulebook-modal-status-text");
-      if (dataPdfEl) {
-        dataPdfEl.value = dataUrl;
-        dataPdfEl.setAttribute("data-filename", file.name);
+  const readPromise = new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onerror = function() {
+      alert("Error reading PDF file.");
+      resolve(null);
+    };
+    reader.onload = function(e) {
+      const dataUrl = e.target.result;
+      const targetEvId = context === 'quick-modal'
+        ? document.getElementById("event-rulebook-target-id")?.value
+        : document.getElementById("edit-event-id")?.value;
+      const curDb = FestDB.getData();
+      if (targetEvId && curDb && Array.isArray(curDb.events)) {
+        const candidateDb = {
+          ...curDb,
+          events: curDb.events.map(ev => (ev && ev.id === targetEvId) ? { ...ev, rulebookPdf: dataUrl, rulebookPdfName: file.name } : ev)
+        };
+        const budget = FestDB.checkCloudPayloadBudget(candidateDb);
+        if (!budget.ok) {
+          alert(FestDB._formatCloudLimitError(budget, `attaching "${file.name}"`));
+          if (context === 'quick-modal') {
+            const statusEl = document.getElementById("event-rulebook-modal-status-text");
+            if (statusEl) {
+              statusEl.textContent = "PDF too large for Cloud limit — compress PDF or paste a Google Drive link below.";
+              statusEl.style.color = "#DC2626";
+            }
+          }
+          resolve(null);
+          return;
+        }
       }
-      if (fileInfoEl) {
-        fileInfoEl.textContent = `📄 Attached: ${file.name} (${(file.size / 1024).toFixed(0)} KB)`;
-        fileInfoEl.style.color = "#15803D";
+
+      if (context === 'quick-modal') {
+        const dataPdfEl = document.getElementById("event-rulebook-data-pdf");
+        const fileInfoEl = document.getElementById("event-rulebook-modal-file-info");
+        const statusEl = document.getElementById("event-rulebook-modal-status-text");
+        if (dataPdfEl) {
+          dataPdfEl.value = dataUrl;
+          dataPdfEl.setAttribute("data-filename", file.name);
+        }
+        if (fileInfoEl) {
+          fileInfoEl.textContent = `📄 Attached: ${file.name} (${(file.size / 1024).toFixed(0)} KB)`;
+          fileInfoEl.style.color = "#15803D";
+        }
+        if (statusEl) {
+          statusEl.textContent = `New PDF ready to save: ${file.name}`;
+          statusEl.style.color = "#15803D";
+        }
+      } else if (context === 'edit-modal') {
+        const pdfInput = document.getElementById("edit-event-rulebook-pdf");
+        const previewWrap = document.getElementById("edit-event-rulebook-preview-wrap");
+        const filenameEl = document.getElementById("edit-event-rulebook-filename");
+        const badge = document.getElementById("edit-event-rulebook-status-badge");
+        if (pdfInput) {
+          pdfInput.value = dataUrl;
+          pdfInput.setAttribute("data-filename", file.name);
+        }
+        if (filenameEl) filenameEl.textContent = `${file.name} (${(file.size / 1024).toFixed(0)} KB)`;
+        if (previewWrap) previewWrap.style.display = "flex";
+        if (badge) {
+          badge.textContent = "Custom PDF Uploaded";
+          badge.style.background = "#DCFCE7";
+          badge.style.color = "#15803D";
+          badge.style.borderColor = "#86EFAC";
+        }
       }
-      if (statusEl) {
-        statusEl.textContent = `New PDF ready to save: ${file.name}`;
-        statusEl.style.color = "#15803D";
-      }
-    } else if (context === 'edit-modal') {
-      const pdfInput = document.getElementById("edit-event-rulebook-pdf");
-      const previewWrap = document.getElementById("edit-event-rulebook-preview-wrap");
-      const filenameEl = document.getElementById("edit-event-rulebook-filename");
-      const badge = document.getElementById("edit-event-rulebook-status-badge");
-      if (pdfInput) {
-        pdfInput.value = dataUrl;
-        pdfInput.setAttribute("data-filename", file.name);
-      }
-      if (filenameEl) filenameEl.textContent = `${file.name} (${(file.size / 1024).toFixed(0)} KB)`;
-      if (previewWrap) previewWrap.style.display = "flex";
-      if (badge) {
-        badge.textContent = "Custom PDF Uploaded";
-        badge.style.background = "#DCFCE7";
-        badge.style.color = "#15803D";
-        badge.style.borderColor = "#86EFAC";
-      }
-    }
-  };
-  reader.readAsDataURL(file);
+      resolve(dataUrl);
+    };
+    reader.readAsDataURL(file);
+  });
+
+  if (typeof window.__trackAreniumUpload === "function") {
+    window.__trackAreniumUpload(readPromise);
+  }
 };
 
 window.saveAdminEventRulebookModal = async function() {
   const targetId = document.getElementById("event-rulebook-target-id")?.value;
   if (!targetId) return;
+
+  if (typeof window.__waitAreniumPendingUploads === "function") {
+    await window.__waitAreniumPendingUploads();
+  }
 
   const db = await FestDB.ensureFreshForEdit();
   const ev = (db.events || []).find(e => e.id === targetId);
@@ -5571,6 +5723,29 @@ window.saveAdminEventRulebookModal = async function() {
   const newPdf = dataPdfEl ? dataPdfEl.value : "";
   const newFilename = dataPdfEl ? dataPdfEl.getAttribute("data-filename") : "";
   const newUrl = urlEl ? urlEl.value.trim() : "";
+
+  const candidateEv = { ...ev };
+  if (newPdf) {
+    candidateEv.rulebookPdf = newPdf;
+    if (newFilename) candidateEv.rulebookPdfName = newFilename;
+  } else {
+    delete candidateEv.rulebookPdf;
+    delete candidateEv.rulebookPdfName;
+  }
+  if (newUrl) {
+    candidateEv.rulebookUrl = newUrl;
+  } else {
+    delete candidateEv.rulebookUrl;
+  }
+
+  if (newPdf && newPdf !== (ev.rulebookPdf || "")) {
+    const candidateDb = { ...db, events: (db.events || []).map(e => e.id === ev.id ? candidateEv : e) };
+    const budget = FestDB.checkCloudPayloadBudget(candidateDb);
+    if (!budget.ok) {
+      alert(FestDB._formatCloudLimitError(budget, `saving rulebook for "${ev.name}"`));
+      return;
+    }
+  }
 
   if (newPdf) {
     ev.rulebookPdf = newPdf;
@@ -6575,10 +6750,6 @@ window.handleAdminUploadCert = async function(e) {
 
   const finalFileUrl = adminSelectedCertFileBase64 || externalUrl || "";
 
-  if (!db.certificates) db.certificates = [];
-
-  // Check if certificate ID already exists
-  const existingIdx = db.certificates.findIndex(x => x.id === certId);
   const certRecord = {
     id: certId,
     teamName: teamName,
@@ -6592,6 +6763,21 @@ window.handleAdminUploadCert = async function(e) {
     verified: true
   };
 
+  const currentCerts = Array.isArray(db.certificates) ? db.certificates : [];
+  const existingIdx = currentCerts.findIndex(x => x.id === certId);
+
+  if (finalFileUrl && String(finalFileUrl).startsWith("data:")) {
+    const candidateCerts = [...currentCerts];
+    if (existingIdx >= 0) candidateCerts[existingIdx] = certRecord;
+    else candidateCerts.unshift(certRecord);
+    const budget = FestDB.checkCloudPayloadBudget({ ...db, certificates: candidateCerts });
+    if (!budget.ok) {
+      alert(FestDB._formatCloudLimitError(budget, `uploading certificate "${certId}"`));
+      return;
+    }
+  }
+
+  if (!db.certificates) db.certificates = [];
   if (existingIdx >= 0) {
     db.certificates[existingIdx] = certRecord;
   } else {
