@@ -2566,7 +2566,7 @@
   <script src="js/xlsx.full.min.js"></script>
   <script src="js/html5-qrcode.min.js"></script>
   <script src="js/qrcode.min.js"></script>
-  <script src="js/main.js?v=2027_PERMANENT_SYNC_V76"></script>
+  <script src="js/main.js?v=2027_PERMANENT_SYNC_V77"></script>
   <!-- ========================================================================
        PAYMENT PROOF PREVIEW MODAL
        ======================================================================== -->
@@ -2640,7 +2640,7 @@
         <div>
           <span class="section-tag" style="margin: 0; color: #0369A1; background: #E0F2FE; border-color: #BAE6FD;">ARENA CONFIGURATION</span>
           <h3 style="color: #0F172A; font-family: var(--font-display); font-size: 1.25rem; margin: 0.2rem 0 0;" id="edit-event-modal-heading">
-            Edit Arena &amp; Upload Poster
+            Edit Arena Details, Rules &amp; Media
           </h3>
         </div>
         <button type="button" class="btn btn-ghost" onclick="closeAdminEditEventModal()" style="padding: 0.3rem 0.7rem; font-size: 0.9rem;" title="Close">
@@ -2702,6 +2702,47 @@
             <button type="button" class="btn btn-ghost" style="padding: 0.2rem 0.5rem; font-size: 0.72rem; border: 1px solid #CBD5E1; background: #FFF; font-weight: 700; color: #0F172A;" onclick="document.getElementById('edit-event-venue').value='Classroom DJL01 &amp; Gaming Hub'">DJL01 Gaming Hub</button>
             <button type="button" class="btn btn-ghost" style="padding: 0.2rem 0.5rem; font-size: 0.72rem; border: 1px solid #CBD5E1; background: #FFF; font-weight: 700; color: #0F172A;" onclick="document.getElementById('edit-event-venue').value='Main University Auditorium'">Main Auditorium</button>
             <button type="button" class="btn btn-ghost" style="padding: 0.2rem 0.5rem; font-size: 0.72rem; border: 1px solid #CBD5E1; background: #FFF; font-weight: 700; color: #0F172A;" onclick="document.getElementById('edit-event-venue').value='L Block Mini Audi'">L Block Audi</button>
+          </div>
+        </div>
+
+        <!-- Eligibility, Rounds, Rules & Judging Criteria (Dynamic Popup Content) -->
+        <div class="admin-form-group" style="margin-bottom: 1.2rem; background: #F8FAFC; border: 1.5px solid #CBD5E1; border-radius: 12px; padding: 1.1rem;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.7rem; flex-wrap: wrap; gap: 0.4rem;">
+            <label class="admin-label" style="font-weight: 800; color: #0F172A; margin: 0;">
+              EVENT RULES, ELIGIBILITY, ROUNDS &amp; JUDGING CRITERIA
+            </label>
+            <span style="font-size: 0.72rem; color: #0284C7; font-weight: 700;">Shown in Event Details / Rulebook Popup</span>
+          </div>
+
+          <div style="display: grid; grid-template-columns: 1fr 2fr; gap: 0.8rem; margin-bottom: 0.8rem;">
+            <div>
+              <label class="admin-label" for="edit-event-team-size" style="font-size: 0.75rem; font-weight: 800; color: #334155;">TEAM SIZE</label>
+              <input type="text" id="edit-event-team-size" class="admin-input" placeholder="e.g. 2 – 3 Members per team" style="background: #FFFFFF;">
+            </div>
+            <div>
+              <label class="admin-label" for="edit-event-eligibility" style="font-size: 0.75rem; font-weight: 800; color: #334155;">ELIGIBILITY</label>
+              <input type="text" id="edit-event-eligibility" class="admin-input" placeholder="e.g. Teams of 2 to 3 members. Bring laptops with Figma..." style="background: #FFFFFF;">
+            </div>
+          </div>
+
+          <div style="margin-bottom: 0.8rem;">
+            <label class="admin-label" for="edit-event-overview" style="font-size: 0.75rem; font-weight: 800; color: #334155;">OVERVIEW (DETAILED POPUP TEXT)</label>
+            <textarea id="edit-event-overview" class="admin-input" rows="2" placeholder="Detailed event overview shown inside the popup modal..." style="resize: vertical; background: #FFFFFF;"></textarea>
+          </div>
+
+          <div style="margin-bottom: 0.8rem;">
+            <label class="admin-label" for="edit-event-rounds" style="font-size: 0.75rem; font-weight: 800; color: #334155;">ROUNDS &amp; STAGES <span style="font-weight:600; color:#64748B;">(One round/phase per line)</span></label>
+            <textarea id="edit-event-rounds" class="admin-input" rows="4" placeholder="Phase 1: Problem Briefing &amp; User Journey Mapping (30 minutes).&#10;Phase 2: High-Fidelity Wireframing &amp; Prototyping (2 hours Figma sprint).&#10;Phase 3: Jury Presentation &amp; Interactive Product Walkthrough (5 minutes per team)." style="resize: vertical; background: #FFFFFF; line-height: 1.5;"></textarea>
+          </div>
+
+          <div style="margin-bottom: 0.8rem;">
+            <label class="admin-label" for="edit-event-rules" style="font-size: 0.75rem; font-weight: 800; color: #334155;">RULES &amp; GUIDELINES <span style="font-weight:600; color:#64748B;">(One rule per line)</span></label>
+            <textarea id="edit-event-rules" class="admin-input" rows="4" placeholder="All component libraries and UI assets must be created or customized on-site.&#10;Pre-built commercial templates are strictly prohibited.&#10;Designs must follow standard accessibility (WCAG) guidelines." style="resize: vertical; background: #FFFFFF; line-height: 1.5;"></textarea>
+          </div>
+
+          <div>
+            <label class="admin-label" for="edit-event-judging" style="font-size: 0.75rem; font-weight: 800; color: #334155;">JUDGING CRITERIA</label>
+            <textarea id="edit-event-judging" class="admin-input" rows="2" placeholder="e.g. Usability (30%), Visual Aesthetics (30%), Innovation (25%), Presentation Poise (15%)." style="resize: vertical; background: #FFFFFF;"></textarea>
           </div>
         </div>
 

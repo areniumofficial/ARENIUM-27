@@ -4832,6 +4832,28 @@ window.openAdminEditEventModal = function(id) {
     window.updateEventPosterPreview(ev.poster || "");
   }
 
+  // Populate Eligibility, Team Size, Overview, Rounds, Rules & Judging Criteria
+  const rb = ev.rulebook || {};
+  const teamSizeEl = document.getElementById("edit-event-team-size");
+  const eligibilityEl = document.getElementById("edit-event-eligibility");
+  const overviewEl = document.getElementById("edit-event-overview");
+  const roundsEl = document.getElementById("edit-event-rounds");
+  const rulesEl = document.getElementById("edit-event-rules");
+  const judgingEl = document.getElementById("edit-event-judging");
+
+  if (teamSizeEl) teamSizeEl.value = rb.teamSize || "";
+  if (eligibilityEl) eligibilityEl.value = rb.eligibility || "";
+  if (overviewEl) overviewEl.value = rb.overview || ev.description || "";
+  if (roundsEl) {
+    const rArr = Array.isArray(rb.rounds) ? rb.rounds : (rb.rounds ? [rb.rounds] : []);
+    roundsEl.value = rArr.join("\n");
+  }
+  if (rulesEl) {
+    const rlArr = Array.isArray(rb.rules) ? rb.rules : (rb.rules ? [rb.rules] : []);
+    rulesEl.value = rlArr.join("\n");
+  }
+  if (judgingEl) judgingEl.value = rb.judging || "";
+
   // Populate Event-Specific Rulebook Fields
   const rbPdfInput = document.getElementById("edit-event-rulebook-pdf");
   const rbUrlInput = document.getElementById("edit-event-rulebook-url");
@@ -4937,7 +4959,30 @@ window.saveAdminEditEventModal = async function() {
   const rbPdfName = document.getElementById("edit-event-rulebook-pdf")?.getAttribute("data-filename");
   const rbUrl = document.getElementById("edit-event-rulebook-url")?.value.trim();
 
-  const candidateEv = { ...ev };
+  const parseLines = (text) => String(text || "")
+    .split(/\r?\n/)
+    .map(line => line.trim().replace(/^[•●▪]\s*/, ""))
+    .filter(Boolean);
+
+  const teamSizeEl = document.getElementById("edit-event-team-size");
+  const eligibilityEl = document.getElementById("edit-event-eligibility");
+  const overviewEl = document.getElementById("edit-event-overview");
+  const roundsEl = document.getElementById("edit-event-rounds");
+  const rulesEl = document.getElementById("edit-event-rules");
+  const judgingEl = document.getElementById("edit-event-judging");
+
+  const nextRulebook = { ...(ev.rulebook || {}) };
+  if (teamSizeEl) nextRulebook.teamSize = teamSizeEl.value.trim();
+  if (eligibilityEl) nextRulebook.eligibility = eligibilityEl.value.trim();
+  if (overviewEl) {
+    const ov = overviewEl.value.trim();
+    nextRulebook.overview = ov || desc || "";
+  }
+  if (roundsEl) nextRulebook.rounds = parseLines(roundsEl.value);
+  if (rulesEl) nextRulebook.rules = parseLines(rulesEl.value);
+  if (judgingEl) nextRulebook.judging = judgingEl.value.trim();
+
+  const candidateEv = { ...ev, rulebook: nextRulebook };
   candidateEv.name = name;
   if (cat) candidateEv.category = cat;
   if (prize) candidateEv.prize = prize;
