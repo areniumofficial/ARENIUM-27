@@ -2566,7 +2566,7 @@
   <script src="js/xlsx.full.min.js"></script>
   <script src="js/html5-qrcode.min.js"></script>
   <script src="js/qrcode.min.js"></script>
-  <script src="js/main.js?v=2027_PERMANENT_SYNC_V78"></script>
+  <script src="js/main.js?v=2027_HD_ASSETS_V79"></script>
   <!-- ========================================================================
        PAYMENT PROOF PREVIEW MODAL
        ======================================================================== -->
@@ -2748,9 +2748,12 @@
 
         <!-- Poster Upload -->
         <div class="admin-form-group" style="margin-bottom: 1.2rem; background: #F8FAFC; border: 1.5px solid #CBD5E1; border-radius: 12px; padding: 1.1rem;">
-          <label class="admin-label" style="font-weight: 800; color: #0369A1; margin-bottom: 0.4rem;">
+          <label class="admin-label" style="font-weight: 800; color: #0369A1; margin-bottom: 0.25rem;">
             OFFICIAL ARENA POSTER (UPLOAD FROM PHONE/PC OR URL)
           </label>
+          <div style="font-size: 0.72rem; color: #0369A1; font-weight: 600; margin-bottom: 0.55rem;">
+            Allowed: JPG, PNG, WebP &middot; <strong>Max Upload: 5 MB</strong> (saved in crisp HD up to 1200&times;900 px, &le; 450 KB)
+          </div>
           <div style="display: flex; gap: 0.5rem; align-items: center; margin-bottom: 0.6rem;">
             <input type="text" id="edit-event-poster" class="admin-input" placeholder="e.g. images/events/tech-odyssey.svg or click Upload Poster" style="flex: 1;" oninput="updateEventPosterPreview(this.value)">
             <label class="btn btn-secondary" style="margin: 0; padding: 0.55rem 1rem; font-size: 0.78rem; cursor: pointer; white-space: nowrap; background: #0284C7; border-color: #0284C7; color: #FFF; font-weight: 800; border-radius: 8px;">
@@ -3029,9 +3032,12 @@
 
         <!-- Photo Upload / URL -->
         <div class="admin-form-group" style="margin-bottom: 1.5rem; background: #F8FAFC; border: 1.5px solid #CBD5E1; border-radius: 12px; padding: 1.1rem;">
-          <label class="admin-label" style="font-weight: 800; color: #0369A1; margin-bottom: 0.4rem;">
+          <label class="admin-label" style="font-weight: 800; color: #0369A1; margin-bottom: 0.25rem;">
             MEMBER PHOTO (UPLOAD FROM PHONE/PC OR ENTER URL)
           </label>
+          <div style="font-size: 0.72rem; color: #0369A1; font-weight: 600; margin-bottom: 0.55rem;">
+            Allowed: JPG, PNG, WebP &middot; <strong>Max Upload: 5 MB</strong> (saved in crisp HD up to 900&times;900 px, &le; 320 KB &mdash; &ge; 400&times;400 px recommended so faces stay sharp)
+          </div>
           <div style="display: flex; gap: 0.5rem; align-items: center; margin-bottom: 0.6rem;">
             <input type="text" id="team-member-photo" class="admin-input" placeholder="e.g. images/Kaushal.jpeg or click Upload Photo" style="flex: 1;" oninput="updateTeamMemberPhotoPreview(this.value)">
             <label class="btn btn-secondary" style="margin: 0; padding: 0.55rem 1rem; font-size: 0.78rem; cursor: pointer; white-space: nowrap; background: #0284C7; border-color: #0284C7; color: #FFF; font-weight: 800; border-radius: 8px;">
@@ -3130,7 +3136,8 @@
           </div>
 
           <div>
-            <label class="admin-label" for="coord1-photo" style="font-size: 0.76rem; color: #0F172A; font-weight: 800;">PHOTO (UPLOAD FROM PHONE/PC OR PATH)</label>
+            <label class="admin-label" for="coord1-photo" style="font-size: 0.76rem; color: #0F172A; font-weight: 800; margin-bottom: 0.2rem;">PHOTO (UPLOAD FROM PHONE/PC OR PATH)</label>
+            <div style="font-size: 0.68rem; color: #0369A1; font-weight: 600; margin-bottom: 0.35rem;">Max upload: 5 MB (JPG/PNG/WebP &middot; saved in crisp HD up to 900&times;900 px, &le; 320 KB)</div>
             <div style="display: flex; gap: 0.5rem; align-items: center;">
               <input type="text" id="coord1-photo" class="admin-input" placeholder="e.g. images/Kaushal.jpeg or click Upload" style="flex: 1;" oninput="updateCoordPhotoPreview(1, this.value)">
               <label class="btn btn-secondary" style="margin: 0; padding: 0.5rem 0.9rem; font-size: 0.75rem; cursor: pointer; white-space: nowrap; background: #0284C7; border-color: #0284C7; color: #FFF; font-weight: 700; border-radius: 8px;">
@@ -3191,7 +3198,8 @@
             </div>
 
             <div>
-              <label class="admin-label" for="coord2-photo" style="font-size: 0.76rem; color: #0F172A; font-weight: 800;">PHOTO (UPLOAD FROM PHONE/PC OR PATH)</label>
+              <label class="admin-label" for="coord2-photo" style="font-size: 0.76rem; color: #0F172A; font-weight: 800; margin-bottom: 0.2rem;">PHOTO (UPLOAD FROM PHONE/PC OR PATH)</label>
+              <div style="font-size: 0.68rem; color: #0369A1; font-weight: 600; margin-bottom: 0.35rem;">Max upload: 5 MB (JPG/PNG/WebP &middot; saved in crisp HD up to 900&times;900 px, &le; 320 KB)</div>
               <div style="display: flex; gap: 0.5rem; align-items: center;">
                 <input type="text" id="coord2-photo" class="admin-input" placeholder="e.g. images/Vimal.png or click Upload" style="flex: 1;" oninput="updateCoordPhotoPreview(2, this.value)">
                 <label class="btn btn-secondary" style="margin: 0; padding: 0.5rem 0.9rem; font-size: 0.75rem; cursor: pointer; white-space: nowrap; background: #0284C7; border-color: #0284C7; color: #FFF; font-weight: 700; border-radius: 8px;">
@@ -3253,7 +3261,8 @@
             </div>
 
             <div>
-              <label class="admin-label" for="coord3-photo" style="font-size: 0.76rem; color: #0F172A; font-weight: 800;">PHOTO (UPLOAD FROM PHONE/PC OR PATH)</label>
+              <label class="admin-label" for="coord3-photo" style="font-size: 0.76rem; color: #0F172A; font-weight: 800; margin-bottom: 0.2rem;">PHOTO (UPLOAD FROM PHONE/PC OR PATH)</label>
+              <div style="font-size: 0.68rem; color: #0369A1; font-weight: 600; margin-bottom: 0.35rem;">Max upload: 5 MB (JPG/PNG/WebP &middot; saved in crisp HD up to 900&times;900 px, &le; 320 KB)</div>
               <div style="display: flex; gap: 0.5rem; align-items: center;">
                 <input type="text" id="coord3-photo" class="admin-input" placeholder="e.g. images/Ashlin Siddharth.png or click Upload" style="flex: 1;" oninput="updateCoordPhotoPreview(3, this.value)">
                 <label class="btn btn-secondary" style="margin: 0; padding: 0.5rem 0.9rem; font-size: 0.75rem; cursor: pointer; white-space: nowrap; background: #0284C7; border-color: #0284C7; color: #FFF; font-weight: 700; border-radius: 8px;">
@@ -3334,9 +3343,12 @@
 
         <!-- Coordinator Photo with File Upload & Preview -->
         <div class="admin-form-group" style="margin-bottom: 1.5rem; background: #F8FAFC; border: 1.5px solid #CBD5E1; border-radius: 12px; padding: 1.1rem;">
-          <label class="admin-label" style="font-weight: 800; color: #0369A1; margin-bottom: 0.4rem;">
+          <label class="admin-label" style="font-weight: 800; color: #0369A1; margin-bottom: 0.25rem;">
             COORDINATOR PHOTO (UPLOAD FROM PHONE/PC OR ENTER URL)
           </label>
+          <div style="font-size: 0.72rem; color: #0369A1; font-weight: 600; margin-bottom: 0.55rem;">
+            Allowed: JPG, PNG, WebP &middot; <strong>Max Upload: 5 MB</strong> (saved in crisp HD up to 900&times;900 px, &le; 320 KB &mdash; &ge; 400&times;400 px recommended so faces stay sharp)
+          </div>
           <div style="display: flex; gap: 0.5rem; align-items: center; margin-bottom: 0.6rem;">
             <input type="text" id="coord-profile-photo" class="admin-input" placeholder="e.g. images/Kaushal.jpeg or click Upload Photo" style="flex: 1;" oninput="updateAdminCoordProfilePhotoPreview(this.value)">
             <label class="btn btn-secondary" style="margin: 0; padding: 0.55rem 1rem; font-size: 0.78rem; cursor: pointer; white-space: nowrap; background: #0284C7; border-color: #0284C7; color: #FFF; font-weight: 800; border-radius: 8px;">

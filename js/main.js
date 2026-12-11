@@ -139,6 +139,8 @@ const FestDB = {
   IDB_STORE: "fest_state",
   IDB_KEY: "primary",
   MAX_CLOUD_PAYLOAD_BYTES: 4350000,
+  MAX_IMAGE_UPLOAD_BYTES: 5 * 1024 * 1024,
+  _assetEndpointSupported: null,
   _memoryCache: null,
   _idbHydrated: false,
   _idbHydratePromise: null,
@@ -1770,6 +1772,94 @@ const FestDB = {
     return lines.join("\n");
   },
 
+  async offloadAssetsToCloud(candidateData) {
+    const cloned = this._cloneCleanForIdb(candidateData || this.getData());
+    if (this._assetEndpointSupported === false || typeof window.coreApiFetch !== "function") {
+      return { offloadedCount: 0, optimizedState: cloned, budget: this.checkCloudPayloadBudget(cloned) };
+    }
+    const cache = new Map();
+    let offloadedCount = 0;
+
+    const tryOffload = async (obj, key, assetKey, filename) => {
+      if (!obj || typeof obj[key] !== "string") return;
+      const val = obj[key];
+      if (val.length <= 25000 || val.length > 4300000) return;
+      if (!/^data:(?:image\/(?:jpeg|jpg|png|webp|gif)|application\/pdf);base64,/i.test(val)) return;
+      if (this._assetEndpointSupported === false) return;
+
+      if (cache.has(val)) {
+        obj[key] = cache.get(val);
+        offloadedCount++;
+        return;
+      }
+
+      try {
+        const res = await window.coreApiFetch("/fest-assets", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ key: assetKey, dataUrl: val, filename: filename || "" })
+        });
+        if (res.status === 404 || res.status === 405 || res.status === 501) {
+          this._assetEndpointSupported = false;
+          return;
+        }
+        if (!res.ok) return;
+        const json = await res.json();
+        if (json && json.success && json.path) {
+          this._assetEndpointSupported = true;
+          const activeBase = (window.CORE_BACKEND_URL || "https://arenium-27-core.vercel.app/api").replace(/\/api\/?$/, "");
+          const fullUrl = json.path.startsWith("http") ? json.path : (activeBase + json.path);
+          cache.set(val, fullUrl);
+          obj[key] = fullUrl;
+          offloadedCount++;
+        }
+      } catch (_) {}
+    };
+
+    const slug = (v, fallback) => String(v || fallback || "item").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 40);
+    if (cloned.settings) {
+      await tryOffload(cloned.settings, "registrationManualPdf", "settings_reg_manual_pdf", cloned.settings.registrationManualPdfName);
+      await tryOffload(cloned.settings, "rulebookPdf", "settings_master_rulebook_pdf", cloned.settings.rulebookPdfName);
+      await tryOffload(cloned.settings, "qrCodeImg", "settings_qr_code");
+      await tryOffload(cloned.settings, "logoImg", "settings_logo_img");
+    }
+
+    const offloadArr = async (arr, prefix, field, idKey = "id") => {
+      if (!Array.isArray(arr)) return;
+      for (let i = 0; i < arr.length; i++) {
+        const item = arr[i];
+        await tryOffload(item, field, `${prefix}_${slug(item && item[idKey], i)}_${field}`, item && (item.fileName || item.name || item.title));
+      }
+    };
+    await offloadArr(cloned.coordinators, "coord", "photo");
+    await offloadArr(cloned.team, "team", "photo");
+    await offloadArr(cloned.leadership, "leader", "photo");
+    await offloadArr(cloned.soisFaculty, "faculty", "photo");
+    await offloadArr(cloned.gallery, "gallery", "src");
+    await offloadArr(cloned.certificates, "cert", "fileUrl");
+
+    if (Array.isArray(cloned.events)) {
+      for (let i = 0; i < cloned.events.length; i++) {
+        const ev = cloned.events[i];
+        if (!ev) continue;
+        const evSlug = slug(ev.id, i);
+        await tryOffload(ev, "poster", `ev_${evSlug}_poster`, ev.name);
+        await tryOffload(ev, "rulebookPdf", `ev_${evSlug}_rbpdf`, ev.rulebookPdfName);
+        if (Array.isArray(ev.coordinators)) {
+          for (let j = 0; j < ev.coordinators.length; j++) {
+            const c = ev.coordinators[j];
+            await tryOffload(c, "photo", `ev_${evSlug}_coord_${slug(c && c.id, j)}`, c && c.name);
+          }
+          if (ev.coordinators.length > 0) {
+            ev.coordinator = { ...ev.coordinators[0] };
+          }
+        }
+      }
+    }
+
+    return { offloadedCount, optimizedState: cloned, budget: this.checkCloudPayloadBudget(cloned) };
+  },
+
   async optimizeAssetsForCloud(candidateData) {
     const cloned = this._cloneCleanForIdb(candidateData || this.getData());
     const beforeBytes = JSON.stringify({ festConfig: this._prepareCloudPayload(cloned) }).length;
@@ -1795,21 +1885,22 @@ const FestDB = {
       }
     };
 
+    // Keep crisp HD floors (never crush portraits/posters into blurry low-res thumbnails)
     const avatarArrays = [cloned.coordinators, cloned.team, cloned.leadership, cloned.soisFaculty];
     for (const arr of avatarArrays) {
       if (!Array.isArray(arr)) continue;
       for (const item of arr) {
-        await shrinkField(item, "photo", 240, 240, 0.72, 22000, 26000);
+        await shrinkField(item, "photo", 720, 720, 0.84, 180000, 220000);
       }
     }
 
     if (Array.isArray(cloned.events)) {
       for (const ev of cloned.events) {
         if (!ev) continue;
-        await shrinkField(ev, "poster", 840, 640, 0.74, 120000, 145000);
+        await shrinkField(ev, "poster", 1024, 768, 0.82, 220000, 260000);
         if (Array.isArray(ev.coordinators)) {
           for (const c of ev.coordinators) {
-            await shrinkField(c, "photo", 240, 240, 0.72, 22000, 26000);
+            await shrinkField(c, "photo", 720, 720, 0.84, 180000, 220000);
           }
           if (ev.coordinators.length > 0) {
             ev.coordinator = { ...ev.coordinators[0] };
@@ -1820,12 +1911,12 @@ const FestDB = {
 
     if (Array.isArray(cloned.gallery)) {
       for (const g of cloned.gallery) {
-        await shrinkField(g, "src", 960, 720, 0.74, 130000, 155000);
+        await shrinkField(g, "src", 1100, 820, 0.82, 240000, 280000);
       }
     }
     if (Array.isArray(cloned.certificates)) {
       for (const c of cloned.certificates) {
-        await shrinkField(c, "fileUrl", 1000, 1000, 0.75, 180000, 210000);
+        await shrinkField(c, "fileUrl", 1200, 1200, 0.82, 280000, 320000);
       }
     }
 
@@ -1835,16 +1926,22 @@ const FestDB = {
   },
 
   async ensureCloudBudget(candidateData, actionLabel) {
-    let budget = this.checkCloudPayloadBudget(candidateData);
-    if (budget.ok) {
-      return { ok: true, budget, optimizedCount: 0, savedBytes: 0, optimizedState: candidateData };
+    let working = candidateData;
+    const off = await this.offloadAssetsToCloud(working);
+    let optimizedCount = off.offloadedCount;
+    if (off.offloadedCount > 0) {
+      working = off.optimizedState;
     }
-    const opt = await this.optimizeAssetsForCloud(candidateData);
+    let budget = off.budget || this.checkCloudPayloadBudget(working);
+    if (budget.ok) {
+      return { ok: true, budget, optimizedCount, savedBytes: 0, optimizedState: working };
+    }
+    const opt = await this.optimizeAssetsForCloud(working);
     if (opt.budget.ok) {
       return {
         ok: true,
         budget: opt.budget,
-        optimizedCount: opt.optimizedCount,
+        optimizedCount: optimizedCount + opt.optimizedCount,
         savedBytes: opt.savedBytes,
         optimizedState: opt.optimizedState
       };
@@ -1852,7 +1949,7 @@ const FestDB = {
     return {
       ok: false,
       budget: opt.budget,
-      optimizedCount: opt.optimizedCount,
+      optimizedCount: optimizedCount + opt.optimizedCount,
       savedBytes: opt.savedBytes,
       error: this._formatCloudLimitError(opt.budget, actionLabel)
     };
@@ -1888,7 +1985,13 @@ const FestDB = {
         } catch (_) {}
       }
 
-      let budget = this.checkCloudPayloadBudget(targetData);
+      const off = await this.offloadAssetsToCloud(targetData);
+      if (off.offloadedCount > 0) {
+        targetData = off.optimizedState;
+        this._writeLocalStorageResilient(targetData);
+      }
+
+      let budget = off.budget || this.checkCloudPayloadBudget(targetData);
       if (!budget.ok) {
         const opt = await this.optimizeAssetsForCloud(targetData);
         if (opt.optimizedCount > 0 && opt.savedBytes > 0) {
@@ -4855,14 +4958,13 @@ function _compressImageSource(imgSrc, maxWidth = 800, maxHeight = 800, quality =
         let dataUrl = renderAt(maxWidth, maxHeight, quality);
         if (maxChars > 0 && dataUrl.length > maxChars) {
           const steps = [
-            [maxWidth, maxHeight, Math.min(quality, 0.65)],
-            [Math.round(maxWidth * 0.82), Math.round(maxHeight * 0.82), 0.56],
-            [Math.round(maxWidth * 0.65), Math.round(maxHeight * 0.65), 0.48],
-            [Math.round(maxWidth * 0.5), Math.round(maxHeight * 0.5), 0.42],
-            [Math.round(maxWidth * 0.38), Math.round(maxHeight * 0.38), 0.36]
+            [maxWidth, maxHeight, Math.min(quality, 0.84)],
+            [maxWidth, maxHeight, 0.78],
+            [Math.round(maxWidth * 0.88), Math.round(maxHeight * 0.88), 0.78],
+            [Math.round(maxWidth * 0.76), Math.round(maxHeight * 0.76), 0.74]
           ];
           for (const [wL, hL, qL] of steps) {
-            dataUrl = renderAt(Math.max(40, wL), Math.max(40, hL), qL);
+            dataUrl = renderAt(Math.max(400, wL), Math.max(400, hL), qL);
             if (dataUrl.length <= maxChars) break;
           }
         }
@@ -4876,7 +4978,7 @@ function _compressImageSource(imgSrc, maxWidth = 800, maxHeight = 800, quality =
   });
 }
 
-function compressAndConvertImage(file, maxWidth = 800, maxHeight = 800, quality = 0.82, maxChars = 0) {
+function compressAndConvertImage(file, maxWidth = 900, maxHeight = 900, quality = 0.90, maxChars = 0) {
   return new Promise((resolve, reject) => {
     if (!file) return resolve("");
     const reader = new FileReader();
@@ -4889,7 +4991,7 @@ function compressAndConvertImage(file, maxWidth = 800, maxHeight = 800, quality 
 }
 window.compressAndConvertImage = compressAndConvertImage;
 
-function compressDataUrlImage(dataUrl, maxWidth = 300, maxHeight = 300, quality = 0.72, maxChars = 24000) {
+function compressDataUrlImage(dataUrl, maxWidth = 720, maxHeight = 720, quality = 0.84, maxChars = 180000) {
   if (!dataUrl || typeof dataUrl !== "string" || !dataUrl.startsWith("data:image/")) {
     return Promise.resolve(dataUrl);
   }
@@ -4900,23 +5002,41 @@ function compressDataUrlImage(dataUrl, maxWidth = 300, maxHeight = 300, quality 
 }
 window.compressDataUrlImage = compressDataUrlImage;
 
-window.handleAdminPhotoUpload = function(slotNum, file) {
+function processAdminImageUpload(file, { inputId, previewFn, maxWidth, maxHeight, quality, maxChars, label = "photo" }) {
   if (!file) return Promise.resolve("");
   return window.__trackAreniumUpload((async () => {
     try {
-      const dataUrl = await compressAndConvertImage(file, 260, 260, 0.74, 24000);
-      const photoInput = document.getElementById(`coord${slotNum}-photo`);
-      if (photoInput) {
-        photoInput.value = dataUrl;
-        window.updateCoordPhotoPreview(slotNum, dataUrl);
+      const maxUploadBytes = FestDB.MAX_IMAGE_UPLOAD_BYTES || (5 * 1024 * 1024);
+      if (file.size > maxUploadBytes) {
+        alert(`Selected ${label} is ${(file.size / (1024 * 1024)).toFixed(2)} MB. Maximum allowed upload size is ${(maxUploadBytes / (1024 * 1024)).toFixed(0)} MB.`);
+        return "";
+      }
+      const dataUrl = await compressAndConvertImage(file, maxWidth, maxHeight, quality, maxChars);
+      const inputEl = document.getElementById(inputId);
+      if (inputEl) {
+        inputEl.value = dataUrl;
+        if (typeof previewFn === "function") previewFn(dataUrl);
       }
       return dataUrl;
     } catch (err) {
-      console.error("Photo upload error:", err);
-      alert("Could not process image file: " + (err && err.message ? err.message : "Invalid image"));
+      console.error(`${label} upload error:`, err);
+      alert(`Could not process ${label}: ` + (err && err.message ? err.message : "Invalid image"));
       return "";
     }
   })());
+}
+window.processAdminImageUpload = processAdminImageUpload;
+
+window.handleAdminPhotoUpload = function(slotNum, file) {
+  return processAdminImageUpload(file, {
+    inputId: `coord${slotNum}-photo`,
+    previewFn: (url) => window.updateCoordPhotoPreview(slotNum, url),
+    maxWidth: 900,
+    maxHeight: 900,
+    quality: 0.90,
+    maxChars: 320000,
+    label: "coordinator photo"
+  });
 };
 
 window.updateCoordPhotoPreview = function(slotNum, url) {
@@ -5029,22 +5149,15 @@ window.closeAdminEditEventModal = function() {
 };
 
 window.handleAdminPosterUpload = function(file) {
-  if (!file) return Promise.resolve("");
-  return window.__trackAreniumUpload((async () => {
-    try {
-      const dataUrl = await compressAndConvertImage(file, 840, 640, 0.75, 120000);
-      const posterInput = document.getElementById("edit-event-poster");
-      if (posterInput) {
-        posterInput.value = dataUrl;
-        window.updateEventPosterPreview(dataUrl);
-      }
-      return dataUrl;
-    } catch (err) {
-      console.error("Poster upload error:", err);
-      alert("Could not process poster file: " + (err && err.message ? err.message : "Invalid image"));
-      return "";
-    }
-  })());
+  return processAdminImageUpload(file, {
+    inputId: "edit-event-poster",
+    previewFn: (url) => window.updateEventPosterPreview(url),
+    maxWidth: 1200,
+    maxHeight: 900,
+    quality: 0.88,
+    maxChars: 450000,
+    label: "event poster"
+  });
 };
 
 window.updateEventPosterPreview = function(url) {
@@ -6286,22 +6399,15 @@ window.deleteAdminCoordinator = async function(id) {
 };
 
 window.handleAdminCoordProfilePhotoUpload = function(file) {
-  if (!file) return Promise.resolve("");
-  return window.__trackAreniumUpload((async () => {
-    try {
-      const dataUrl = await compressAndConvertImage(file, 260, 260, 0.74, 24000);
-      const photoInput = document.getElementById("coord-profile-photo");
-      if (photoInput) {
-        photoInput.value = dataUrl;
-        window.updateAdminCoordProfilePhotoPreview(dataUrl);
-      }
-      return dataUrl;
-    } catch (err) {
-      console.error("Photo upload error:", err);
-      alert("Could not process image file: " + (err && err.message ? err.message : "Invalid image"));
-      return "";
-    }
-  })());
+  return processAdminImageUpload(file, {
+    inputId: "coord-profile-photo",
+    previewFn: (url) => window.updateAdminCoordProfilePhotoPreview(url),
+    maxWidth: 900,
+    maxHeight: 900,
+    quality: 0.90,
+    maxChars: 320000,
+    label: "coordinator photo"
+  });
 };
 
 window.updateAdminCoordProfilePhotoPreview = function(url) {
@@ -6560,22 +6666,15 @@ function updateTeamMemberPhotoPreview(url) {
 window.updateTeamMemberPhotoPreview = updateTeamMemberPhotoPreview;
 
 function handleTeamMemberPhotoUpload(file) {
-  if (!file) return Promise.resolve("");
-  return window.__trackAreniumUpload((async () => {
-    try {
-      const dataUrl = await compressAndConvertImage(file, 260, 260, 0.74, 24000);
-      const photoInput = document.getElementById("team-member-photo");
-      if (photoInput) {
-        photoInput.value = dataUrl;
-        updateTeamMemberPhotoPreview(dataUrl);
-      }
-      return dataUrl;
-    } catch (err) {
-      console.error("Team member photo upload error:", err);
-      alert("Could not process uploaded image: " + (err && err.message ? err.message : "Invalid image"));
-      return "";
-    }
-  })());
+  return processAdminImageUpload(file, {
+    inputId: "team-member-photo",
+    previewFn: (url) => updateTeamMemberPhotoPreview(url),
+    maxWidth: 900,
+    maxHeight: 900,
+    quality: 0.90,
+    maxChars: 320000,
+    label: "member photo"
+  });
 }
 window.handleTeamMemberPhotoUpload = handleTeamMemberPhotoUpload;
 
@@ -6847,7 +6946,16 @@ window.handleAdminCertFileSelect = function(e) {
   if (previewBox) previewBox.style.display = "flex";
 
   if (file.type && file.type.startsWith("image/")) {
-    const compressPromise = compressAndConvertImage(file, 1000, 1000, 0.76, 180000).then(dataUrl => {
+    const maxUploadBytes = FestDB.MAX_IMAGE_UPLOAD_BYTES || (5 * 1024 * 1024);
+    if (file.size > maxUploadBytes) {
+      alert(`Selected image is ${(file.size / (1024 * 1024)).toFixed(2)} MB. Maximum allowed upload size is ${(maxUploadBytes / (1024 * 1024)).toFixed(0)} MB.`);
+      adminSelectedCertFileBase64 = "";
+      adminSelectedCertFileName = "";
+      if (previewBox) previewBox.style.display = "none";
+      if (e.target) e.target.value = "";
+      return;
+    }
+    const compressPromise = compressAndConvertImage(file, 1400, 1400, 0.86, 550000).then(dataUrl => {
       adminSelectedCertFileBase64 = dataUrl;
       if (previewImg) {
         previewImg.src = dataUrl;
