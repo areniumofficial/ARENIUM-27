@@ -1770,6 +1770,94 @@ const FestDB = {
     return lines.join("\n");
   },
 
+  async optimizeAssetsForCloud(candidateData) {
+    const cloned = this._cloneCleanForIdb(candidateData || this.getData());
+    const beforeBytes = JSON.stringify({ festConfig: this._prepareCloudPayload(cloned) }).length;
+    if (typeof document === "undefined" || typeof compressDataUrlImage !== "function") {
+      return { optimizedCount: 0, savedBytes: 0, optimizedState: cloned, budget: this.checkCloudPayloadBudget(cloned) };
+    }
+
+    const cache = new Map();
+    let optimizedCount = 0;
+    const shrinkField = async (obj, key, maxW, maxH, q, maxChars, threshold) => {
+      if (!obj || typeof obj[key] !== "string" || !obj[key].startsWith("data:image/")) return;
+      const orig = obj[key];
+      if (orig.length <= threshold) return;
+      const cacheKey = `${maxW}x${maxH}:${maxChars}:${orig}`;
+      let next = cache.get(cacheKey);
+      if (next === undefined) {
+        next = await compressDataUrlImage(orig, maxW, maxH, q, maxChars);
+        cache.set(cacheKey, next);
+      }
+      if (next && next.length < orig.length) {
+        obj[key] = next;
+        optimizedCount++;
+      }
+    };
+
+    const avatarArrays = [cloned.coordinators, cloned.team, cloned.leadership, cloned.soisFaculty];
+    for (const arr of avatarArrays) {
+      if (!Array.isArray(arr)) continue;
+      for (const item of arr) {
+        await shrinkField(item, "photo", 240, 240, 0.72, 22000, 26000);
+      }
+    }
+
+    if (Array.isArray(cloned.events)) {
+      for (const ev of cloned.events) {
+        if (!ev) continue;
+        await shrinkField(ev, "poster", 840, 640, 0.74, 120000, 145000);
+        if (Array.isArray(ev.coordinators)) {
+          for (const c of ev.coordinators) {
+            await shrinkField(c, "photo", 240, 240, 0.72, 22000, 26000);
+          }
+          if (ev.coordinators.length > 0) {
+            ev.coordinator = { ...ev.coordinators[0] };
+          }
+        }
+      }
+    }
+
+    if (Array.isArray(cloned.gallery)) {
+      for (const g of cloned.gallery) {
+        await shrinkField(g, "src", 960, 720, 0.74, 130000, 155000);
+      }
+    }
+    if (Array.isArray(cloned.certificates)) {
+      for (const c of cloned.certificates) {
+        await shrinkField(c, "fileUrl", 1000, 1000, 0.75, 180000, 210000);
+      }
+    }
+
+    const budget = this.checkCloudPayloadBudget(cloned);
+    const savedBytes = Math.max(0, beforeBytes - budget.bytes);
+    return { optimizedCount, savedBytes, optimizedState: cloned, budget };
+  },
+
+  async ensureCloudBudget(candidateData, actionLabel) {
+    let budget = this.checkCloudPayloadBudget(candidateData);
+    if (budget.ok) {
+      return { ok: true, budget, optimizedCount: 0, savedBytes: 0, optimizedState: candidateData };
+    }
+    const opt = await this.optimizeAssetsForCloud(candidateData);
+    if (opt.budget.ok) {
+      return {
+        ok: true,
+        budget: opt.budget,
+        optimizedCount: opt.optimizedCount,
+        savedBytes: opt.savedBytes,
+        optimizedState: opt.optimizedState
+      };
+    }
+    return {
+      ok: false,
+      budget: opt.budget,
+      optimizedCount: opt.optimizedCount,
+      savedBytes: opt.savedBytes,
+      error: this._formatCloudLimitError(opt.budget, actionLabel)
+    };
+  },
+
   pushToCloud(data) {
     const runPush = () => this._pushToCloudImpl(data);
     const queued = this._pushQueue.then(runPush, runPush);
@@ -1800,7 +1888,15 @@ const FestDB = {
         } catch (_) {}
       }
 
-      const budget = this.checkCloudPayloadBudget(targetData);
+      let budget = this.checkCloudPayloadBudget(targetData);
+      if (!budget.ok) {
+        const opt = await this.optimizeAssetsForCloud(targetData);
+        if (opt.optimizedCount > 0 && opt.savedBytes > 0) {
+          targetData = opt.optimizedState;
+          this._writeLocalStorageResilient(targetData);
+          budget = opt.budget;
+        }
+      }
       payloadBytes = budget.bytes;
       if (!budget.ok) {
         throw new Error(this._formatCloudLimitError(budget));
@@ -4720,18 +4816,23 @@ window.syncFestConfigToCloudManual = async function() {
 // ==========================================================================
 // CLIENT-SIDE HIGH EFFICIENCY IMAGE COMPRESSION & BASE64 GLOBAL SYNC ENGINE
 // ==========================================================================
-function compressAndConvertImage(file, maxWidth = 800, maxHeight = 800, quality = 0.82, maxChars = 0) {
+function _compressImageSource(imgSrc, maxWidth = 800, maxHeight = 800, quality = 0.82, maxChars = 0, fallbackOriginal = false) {
   return new Promise((resolve, reject) => {
-    if (!file) return resolve("");
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error("Could not read selected image file."));
-    reader.onload = (e) => {
-      const img = new Image();
-      img.onerror = () => reject(new Error("Unsupported or unreadable image format. Please choose a JPG, PNG, or WebP image."));
-      img.onload = () => {
+    if (!imgSrc) return resolve("");
+    if (typeof document === "undefined" || typeof Image === "undefined") {
+      return fallbackOriginal ? resolve(imgSrc) : reject(new Error("Canvas image compression unavailable in this environment."));
+    }
+    const img = new Image();
+    img.onerror = () => {
+      if (fallbackOriginal) return resolve(imgSrc);
+      reject(new Error("Unsupported or unreadable image format. Please choose a JPG, PNG, or WebP image."));
+    };
+    img.onload = () => {
+      try {
         const renderAt = (wLimit, hLimit, q) => {
           let width = img.naturalWidth || img.width;
           let height = img.naturalHeight || img.height;
+          if (!width || !height) return imgSrc;
           if (width > wLimit || height > hLimit) {
             if (width > height) {
               height = Math.max(1, Math.round((height * wLimit) / width));
@@ -4755,28 +4856,55 @@ function compressAndConvertImage(file, maxWidth = 800, maxHeight = 800, quality 
         if (maxChars > 0 && dataUrl.length > maxChars) {
           const steps = [
             [maxWidth, maxHeight, Math.min(quality, 0.65)],
-            [Math.round(maxWidth * 0.8), Math.round(maxHeight * 0.8), 0.56],
-            [Math.round(maxWidth * 0.65), Math.round(maxHeight * 0.65), 0.48]
+            [Math.round(maxWidth * 0.82), Math.round(maxHeight * 0.82), 0.56],
+            [Math.round(maxWidth * 0.65), Math.round(maxHeight * 0.65), 0.48],
+            [Math.round(maxWidth * 0.5), Math.round(maxHeight * 0.5), 0.42],
+            [Math.round(maxWidth * 0.38), Math.round(maxHeight * 0.38), 0.36]
           ];
           for (const [wL, hL, qL] of steps) {
-            dataUrl = renderAt(wL, hL, qL);
+            dataUrl = renderAt(Math.max(40, wL), Math.max(40, hL), qL);
             if (dataUrl.length <= maxChars) break;
           }
         }
         resolve(dataUrl);
-      };
-      img.src = e.target.result;
+      } catch (err) {
+        if (fallbackOriginal) return resolve(imgSrc);
+        reject(err);
+      }
+    };
+    img.src = imgSrc;
+  });
+}
+
+function compressAndConvertImage(file, maxWidth = 800, maxHeight = 800, quality = 0.82, maxChars = 0) {
+  return new Promise((resolve, reject) => {
+    if (!file) return resolve("");
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Could not read selected image file."));
+    reader.onload = (e) => {
+      _compressImageSource(e.target.result, maxWidth, maxHeight, quality, maxChars, false).then(resolve, reject);
     };
     reader.readAsDataURL(file);
   });
 }
 window.compressAndConvertImage = compressAndConvertImage;
 
+function compressDataUrlImage(dataUrl, maxWidth = 300, maxHeight = 300, quality = 0.72, maxChars = 24000) {
+  if (!dataUrl || typeof dataUrl !== "string" || !dataUrl.startsWith("data:image/")) {
+    return Promise.resolve(dataUrl);
+  }
+  if (maxChars > 0 && dataUrl.length <= maxChars) {
+    return Promise.resolve(dataUrl);
+  }
+  return _compressImageSource(dataUrl, maxWidth, maxHeight, quality, maxChars, true);
+}
+window.compressDataUrlImage = compressDataUrlImage;
+
 window.handleAdminPhotoUpload = function(slotNum, file) {
   if (!file) return Promise.resolve("");
   return window.__trackAreniumUpload((async () => {
     try {
-      const dataUrl = await compressAndConvertImage(file, 360, 360, 0.76, 55000);
+      const dataUrl = await compressAndConvertImage(file, 260, 260, 0.74, 24000);
       const photoInput = document.getElementById(`coord${slotNum}-photo`);
       if (photoInput) {
         photoInput.value = dataUrl;
@@ -4904,7 +5032,7 @@ window.handleAdminPosterUpload = function(file) {
   if (!file) return Promise.resolve("");
   return window.__trackAreniumUpload((async () => {
     try {
-      const dataUrl = await compressAndConvertImage(file, 960, 720, 0.78, 180000);
+      const dataUrl = await compressAndConvertImage(file, 840, 640, 0.75, 120000);
       const posterInput = document.getElementById("edit-event-poster");
       if (posterInput) {
         posterInput.value = dataUrl;
@@ -5007,29 +5135,31 @@ window.saveAdminEditEventModal = async function() {
     delete candidateEv.rulebookUrl;
   }
 
-  const hasNewEmbeddedMedia = Boolean(
-    (rbPdf && rbPdf !== (ev.rulebookPdf || "")) ||
-    (poster && String(poster).startsWith("data:") && poster !== (ev.poster || ""))
-  );
-  if (hasNewEmbeddedMedia) {
-    const candidateDb = { ...db, events: (db.events || []).map(e => e.id === ev.id ? candidateEv : e) };
-    const budget = FestDB.checkCloudPayloadBudget(candidateDb);
-    if (!budget.ok) {
-      alert(FestDB._formatCloudLimitError(budget, `updating "${name}"`));
-      return;
-    }
+  const candidateDb = { ...db, events: (db.events || []).map(e => e.id === ev.id ? candidateEv : e) };
+  const budgetCheck = await FestDB.ensureCloudBudget(candidateDb, `updating "${name}"`);
+  if (!budgetCheck.ok) {
+    alert(budgetCheck.error);
+    return;
   }
 
-  Object.assign(ev, candidateEv);
+  if (budgetCheck.optimizedCount > 0 && budgetCheck.optimizedState) {
+    Object.assign(db, budgetCheck.optimizedState);
+  }
+  const targetEv = (db.events || []).find(e => e.id === id) || ev;
+  Object.assign(targetEv, candidateEv);
+  if (budgetCheck.optimizedCount > 0 && budgetCheck.optimizedState) {
+    const optEv = (budgetCheck.optimizedState.events || []).find(e => e.id === id);
+    if (optEv) Object.assign(targetEv, optEv);
+  }
   if (!rbPdf) {
-    delete ev.rulebookPdf;
-    delete ev.rulebookPdfName;
+    delete targetEv.rulebookPdf;
+    delete targetEv.rulebookPdfName;
   }
   if (!rbUrl) {
-    delete ev.rulebookUrl;
+    delete targetEv.rulebookUrl;
   }
   if (venue !== undefined) {
-    syncEventVenueToSchedule(db, ev.id, ev.name, ev.venue);
+    syncEventVenueToSchedule(db, targetEv.id, targetEv.name, targetEv.venue);
   }
 
   FestDB.saveData(db, false);
@@ -5042,9 +5172,9 @@ window.saveAdminEditEventModal = async function() {
 
   try {
     await FestDB.pushToCloud(db);
-    alert(`Arena "${ev.name}" updated successfully and synced to Cloud Atlas across all devices!`);
+    alert(`Arena "${targetEv.name}" updated successfully and synced to Cloud Atlas across all devices!`);
   } catch (err) {
-    alert(`Arena "${ev.name}" updated locally. Cloud sync notice: ${err.message}`);
+    alert(`Arena "${targetEv.name}" updated locally. Cloud sync notice: ${err.message}`);
   }
 };
 
@@ -5298,12 +5428,15 @@ window.handleMasterRulebookUpload = async function(file) {
         rulebookPdf: dataUrl,
         rulebookPdfName: file.name
       };
-      const budget = FestDB.checkCloudPayloadBudget({ ...db, settings: candidateSettings });
-      if (!budget.ok) {
-        alert(FestDB._formatCloudLimitError(budget, `uploading "${file.name}"`));
+      const budgetCheck = await FestDB.ensureCloudBudget({ ...db, settings: candidateSettings }, `uploading "${file.name}"`);
+      if (!budgetCheck.ok) {
+        alert(budgetCheck.error);
         return;
       }
 
+      if (budgetCheck.optimizedCount > 0 && budgetCheck.optimizedState) {
+        Object.assign(db, budgetCheck.optimizedState);
+      }
       if (!db.settings) db.settings = {};
       db.settings.rulebookPdf = dataUrl;
       db.settings.rulebookPdfName = file.name;
@@ -5443,12 +5576,15 @@ window.handleRegistrationManualUpload = async function(file) {
         registrationManualPdfName: file.name,
         registrationConfig: candidateRegConfig
       };
-      const budget = FestDB.checkCloudPayloadBudget({ ...db, settings: candidateSettings });
-      if (!budget.ok) {
-        alert(FestDB._formatCloudLimitError(budget, `uploading "${file.name}"`));
+      const budgetCheck = await FestDB.ensureCloudBudget({ ...db, settings: candidateSettings }, `uploading "${file.name}"`);
+      if (!budgetCheck.ok) {
+        alert(budgetCheck.error);
         return;
       }
 
+      if (budgetCheck.optimizedCount > 0 && budgetCheck.optimizedState) {
+        Object.assign(db, budgetCheck.optimizedState);
+      }
       if (!db.settings) db.settings = {};
       if (!db.settings.registrationConfig) db.settings.registrationConfig = {};
       db.settings.registrationManualPdf = dataUrl;
@@ -5680,7 +5816,7 @@ window.handleAdminEventRulebookFileUpload = function(file, context = 'quick-moda
       alert("Error reading PDF file.");
       resolve(null);
     };
-    reader.onload = function(e) {
+    reader.onload = async function(e) {
       const dataUrl = e.target.result;
       const targetEvId = context === 'quick-modal'
         ? document.getElementById("event-rulebook-target-id")?.value
@@ -5691,9 +5827,9 @@ window.handleAdminEventRulebookFileUpload = function(file, context = 'quick-moda
           ...curDb,
           events: curDb.events.map(ev => (ev && ev.id === targetEvId) ? { ...ev, rulebookPdf: dataUrl, rulebookPdfName: file.name } : ev)
         };
-        const budget = FestDB.checkCloudPayloadBudget(candidateDb);
-        if (!budget.ok) {
-          alert(FestDB._formatCloudLimitError(budget, `attaching "${file.name}"`));
+        const budgetCheck = await FestDB.ensureCloudBudget(candidateDb, `attaching "${file.name}"`);
+        if (!budgetCheck.ok) {
+          alert(budgetCheck.error);
           if (context === 'quick-modal') {
             const statusEl = document.getElementById("event-rulebook-modal-status-text");
             if (statusEl) {
@@ -5785,25 +5921,29 @@ window.saveAdminEventRulebookModal = async function() {
 
   if (newPdf && newPdf !== (ev.rulebookPdf || "")) {
     const candidateDb = { ...db, events: (db.events || []).map(e => e.id === ev.id ? candidateEv : e) };
-    const budget = FestDB.checkCloudPayloadBudget(candidateDb);
-    if (!budget.ok) {
-      alert(FestDB._formatCloudLimitError(budget, `saving rulebook for "${ev.name}"`));
+    const budgetCheck = await FestDB.ensureCloudBudget(candidateDb, `saving rulebook for "${ev.name}"`);
+    if (!budgetCheck.ok) {
+      alert(budgetCheck.error);
       return;
+    }
+    if (budgetCheck.optimizedCount > 0 && budgetCheck.optimizedState) {
+      Object.assign(db, budgetCheck.optimizedState);
     }
   }
 
+  const targetEv = (db.events || []).find(e => e.id === targetId) || ev;
   if (newPdf) {
-    ev.rulebookPdf = newPdf;
-    if (newFilename) ev.rulebookPdfName = newFilename;
+    targetEv.rulebookPdf = newPdf;
+    if (newFilename) targetEv.rulebookPdfName = newFilename;
   } else {
-    delete ev.rulebookPdf;
-    delete ev.rulebookPdfName;
+    delete targetEv.rulebookPdf;
+    delete targetEv.rulebookPdfName;
   }
 
   if (newUrl) {
-    ev.rulebookUrl = newUrl;
+    targetEv.rulebookUrl = newUrl;
   } else {
-    delete ev.rulebookUrl;
+    delete targetEv.rulebookUrl;
   }
 
   FestDB.saveData(db, false);
@@ -5814,9 +5954,9 @@ window.saveAdminEventRulebookModal = async function() {
 
   try {
     await FestDB.pushToCloud(db);
-    alert(`Rulebook for "${ev.name}" updated successfully and synced to Cloud Atlas!`);
+    alert(`Rulebook for "${targetEv.name}" updated successfully and synced to Cloud Atlas!`);
   } catch (err) {
-    alert(`Rulebook for "${ev.name}" saved locally. Cloud notice: ${err.message}`);
+    alert(`Rulebook for "${targetEv.name}" saved locally. Cloud notice: ${err.message}`);
   }
 };
 
@@ -6149,7 +6289,7 @@ window.handleAdminCoordProfilePhotoUpload = function(file) {
   if (!file) return Promise.resolve("");
   return window.__trackAreniumUpload((async () => {
     try {
-      const dataUrl = await compressAndConvertImage(file, 360, 360, 0.75, 55000);
+      const dataUrl = await compressAndConvertImage(file, 260, 260, 0.74, 24000);
       const photoInput = document.getElementById("coord-profile-photo");
       if (photoInput) {
         photoInput.value = dataUrl;
@@ -6423,7 +6563,7 @@ function handleTeamMemberPhotoUpload(file) {
   if (!file) return Promise.resolve("");
   return window.__trackAreniumUpload((async () => {
     try {
-      const dataUrl = await compressAndConvertImage(file, 360, 360, 0.76, 55000);
+      const dataUrl = await compressAndConvertImage(file, 260, 260, 0.74, 24000);
       const photoInput = document.getElementById("team-member-photo");
       if (photoInput) {
         photoInput.value = dataUrl;
@@ -6707,7 +6847,7 @@ window.handleAdminCertFileSelect = function(e) {
   if (previewBox) previewBox.style.display = "flex";
 
   if (file.type && file.type.startsWith("image/")) {
-    const compressPromise = compressAndConvertImage(file, 1000, 1000, 0.80, 260000).then(dataUrl => {
+    const compressPromise = compressAndConvertImage(file, 1000, 1000, 0.76, 180000).then(dataUrl => {
       adminSelectedCertFileBase64 = dataUrl;
       if (previewImg) {
         previewImg.src = dataUrl;
@@ -6815,10 +6955,13 @@ window.handleAdminUploadCert = async function(e) {
     const candidateCerts = [...currentCerts];
     if (existingIdx >= 0) candidateCerts[existingIdx] = certRecord;
     else candidateCerts.unshift(certRecord);
-    const budget = FestDB.checkCloudPayloadBudget({ ...db, certificates: candidateCerts });
-    if (!budget.ok) {
-      alert(FestDB._formatCloudLimitError(budget, `uploading certificate "${certId}"`));
+    const budgetCheck = await FestDB.ensureCloudBudget({ ...db, certificates: candidateCerts }, `uploading certificate "${certId}"`);
+    if (!budgetCheck.ok) {
+      alert(budgetCheck.error);
       return;
+    }
+    if (budgetCheck.optimizedCount > 0 && budgetCheck.optimizedState) {
+      Object.assign(db, budgetCheck.optimizedState);
     }
   }
 
