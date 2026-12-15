@@ -263,13 +263,18 @@ const FestDB = {
       delete s.registrationConfig.manualPdf;
     }
     const stripSlimFlags = (arr) => Array.isArray(arr) ? arr.map(item => {
-      if (!item || typeof item !== "object" || (!item._slimmedPhoto && !item._slimmedFile && !item._slimmedSrc)) return item;
+      if (!item || typeof item !== "object" || (!item._slimmedPhoto && !item._slimmedFile && !item._slimmedSrc && !item._slimmedAttachment)) return item;
       const copy = { ...item };
       delete copy._slimmedPhoto;
       delete copy._slimmedFile;
       delete copy._slimmedSrc;
+      delete copy._slimmedAttachment;
       return copy;
     }) : arr;
+
+    if (Array.isArray(s.festivalPosters)) {
+      s.festivalPosters = stripSlimFlags(s.festivalPosters);
+    }
 
     const cleanEvents = this._deduplicateEventsForPayload(data.events).map(ev => {
       if (!ev || typeof ev !== "object" || !Array.isArray(ev.coordinators)) return ev;
@@ -288,7 +293,9 @@ const FestDB = {
       winners: Array.isArray(data.winners) ? data.winners : [],
       sponsors: stripSlimFlags(data.sponsors),
       gallery: stripSlimFlags(data.gallery),
-      certificates: stripSlimFlags(data.certificates)
+      certificates: stripSlimFlags(data.certificates),
+      notices: stripSlimFlags(data.notices),
+      instagramPosts: stripSlimFlags(data.instagramPosts)
     };
   },
 
@@ -324,6 +331,15 @@ const FestDB = {
     if (baseSettings.registrationConfig && baseSettings.registrationConfig.manualPdf) {
       slimMeta.registrationManualPdf = true;
       delete baseSettings.registrationConfig.manualPdf;
+    }
+    if (tierLevel >= 2 && Array.isArray(baseSettings.festivalPosters)) {
+      baseSettings.festivalPosters = baseSettings.festivalPosters.map(p => {
+        if (p && p.src && String(p.src).startsWith("data:")) {
+          slimMeta.festivalPosters = true;
+          return { ...p, src: "images/arenium27-poster.jpg", _slimmedSrc: true };
+        }
+        return p;
+      });
     }
 
     const tier1Events = baseEvents.map(ev => {
@@ -369,6 +385,14 @@ const FestDB = {
         })
       : [];
 
+    const tier1Notices = Array.isArray(data.notices)
+      ? data.notices.map(n => {
+          if (!n || !n.attachmentUrl || !String(n.attachmentUrl).startsWith("data:")) return n;
+          slimMeta.notices = true;
+          return { ...n, attachmentUrl: "", _slimmedAttachment: true };
+        })
+      : [];
+
     const tier2Gallery = (tierLevel >= 2 && Array.isArray(data.gallery))
       ? data.gallery.map(g => {
           if (g && g.src && String(g.src).startsWith("data:")) {
@@ -407,7 +431,8 @@ const FestDB = {
       team: tier3Team,
       gallery: tier2Gallery,
       registrations: tier1Regs,
-      certificates: tier1Certs
+      certificates: tier1Certs,
+      notices: tier1Notices
     };
     if (Object.keys(slimMeta).length > 0) {
       out.__slimmedAssets = slimMeta;
@@ -494,8 +519,28 @@ const FestDB = {
         tagline: "THE ARENA OF INNOVATION",
         prizePoolText: "TOTAL CASH PRIZE POOL: ₹1,50,000 (1.5 LAKHS) • ARENIUM '27 • 4–5 FEBRUARY 2027 • SCHOOL OF INFORMATION SCIENCE, PRESIDENCY UNIVERSITY",
         announcement: "ARENIUM ’27: THE ARENA OF INNOVATION • ₹1.5 LAKHS CASH PRIZE POOL • 4–5 FEB 2027",
+        showBreakingNotice: true,
+        instagramConfig: {
+          enabled: true,
+          handle: "arenium.official",
+          profileUrl: "https://www.instagram.com/arenium.official",
+          displayName: "ARENIUM'27 | Tech Fest",
+          showProfileEmbed: true,
+          showPostsGrid: true,
+          feedJsonUrl: "",
+          sectionTitle: "Official Instagram Feed",
+          sectionSubtitle: "Latest posts, reels, and campus highlights directly from @arenium.official."
+        },
         qrCodeImg: "images/qrcode.png",
         logoImg: "images/logo.jpg",
+        festivalPosters: [
+          {
+            id: "poster-official-1",
+            title: "Official Launch Poster — ARENIUM'27",
+            src: "images/arenium27-poster.jpg",
+            active: true
+          }
+        ],
         certificatesPublished: false,
         resultsPublished: false,
         adminUsers: [
@@ -1231,6 +1276,128 @@ const FestDB = {
           src: "images/arenium27-poster.jpg"
         }
       ],
+      notices: [
+        {
+          id: "notice-reg-open",
+          circularNo: "SOIS/AR27/2027/01",
+          title: "Official Registrations Open for ARENIUM'27 (4–5 February 2027)",
+          category: "Announcement",
+          priority: "important",
+          pinned: true,
+          published: true,
+          date: "2026-12-15",
+          issuedBy: "ARENIUM'27 Organizing Secretariat",
+          summary: "Delegate and team registrations are now open across all 10 official competitive arenas hosted by the School of Information Science, Presidency University, Bengaluru. Internal delegates (Presidency University) register at ₹200 and external delegates at ₹300, covering up to two non-overlapping competitive events.",
+          linkLabel: "Open Registration Portal",
+          linkUrl: "register.html",
+          attachmentUrl: "",
+          attachmentName: ""
+        },
+        {
+          id: "notice-schedule-advisory",
+          circularNo: "SOIS/AR27/2027/02",
+          title: "Timetable Cross-Reference Advisory for Dual-Event Participants",
+          category: "Schedule Update",
+          priority: "normal",
+          pinned: false,
+          published: true,
+          date: "2026-12-14",
+          issuedBy: "Event Operations Committee",
+          summary: "Delegates choosing to compete in two events are requested to verify Day 1 (4 February 2027) and Day 2 (5 February 2027) competition slots in the official timetable before completing registration to avoid scheduling conflicts.",
+          linkLabel: "View Full Schedule",
+          linkUrl: "schedule.html",
+          attachmentUrl: "",
+          attachmentName: ""
+        },
+        {
+          id: "notice-rulebook-circular",
+          circularNo: "SOIS/AR27/2027/03",
+          title: "Official Competition Rulebook & Campus Reporting Guidelines",
+          category: "General Information",
+          priority: "normal",
+          pinned: false,
+          published: true,
+          date: "2026-12-12",
+          issuedBy: "Technical & Jury Committee",
+          summary: "All participating teams must report at their designated arena venues 30 minutes prior to the scheduled start time carrying a valid institutional ID card and their verified digital delegate QR pass. Refer to the official rulebook for event eligibility and evaluation criteria.",
+          linkLabel: "Read Official Rulebook (PDF)",
+          linkUrl: "rulebook.pdf",
+          attachmentUrl: "",
+          attachmentName: ""
+        },
+        {
+          id: "notice-campus-stay",
+          circularNo: "SOIS/AR27/2027/04",
+          title: "Campus Stay & Guest Pass Facility for Outstation Delegates",
+          category: "Latest News",
+          priority: "normal",
+          pinned: false,
+          published: true,
+          date: "2026-12-10",
+          issuedBy: "Hospitality & Accommodation Desk",
+          summary: "Optional on-campus accommodation for outstation participants (₹500 per person) and visitor guest passes (₹100 per attender) are available through the registration portal. Verified delegates receive official confirmation receipts and gate entry credentials.",
+          linkLabel: "Explore Events Matrix",
+          linkUrl: "events.html",
+          attachmentUrl: "",
+          attachmentName: ""
+        }
+      ],
+      instagramPosts: [
+        {
+          id: "ig-reel-1",
+          url: "https://www.instagram.com/reel/Dg9oGLhB4Hd/",
+          type: "reel",
+          title: "ARENIUM'27 Official Campus Promo Reel",
+          date: "2026-12-15",
+          caption: "ARENIUM'27 is calling. Bring your squad and get ready for the action at Presidency School of Information Science.",
+          active: true
+        },
+        {
+          id: "ig-reel-2",
+          url: "https://www.instagram.com/reel/Dg4SNCJxryy/",
+          type: "reel",
+          title: "ARENIUM'27 Teaser Reveal",
+          date: "2026-12-13",
+          caption: "Official reveal reel for ARENIUM'27 organised by the Presidency School of Information Science.",
+          active: true
+        },
+        {
+          id: "ig-reel-3",
+          url: "https://www.instagram.com/reel/DgKyRnHhhZD/",
+          type: "reel",
+          title: "Campus Build-up & Announcement Reel",
+          date: "2026-11-25",
+          caption: "Campus highlight reel leading into ARENIUM'27 at Presidency University, Bengaluru.",
+          active: true
+        },
+        {
+          id: "ig-reel-4",
+          url: "https://www.instagram.com/reel/DgHtd4OTG8H/",
+          type: "reel",
+          title: "Official Logo & Poster Reveal at University Canopy",
+          date: "2026-11-24",
+          caption: "School of Information Science flash mob and grand reveal of the ARENIUM'27 official logo and poster.",
+          active: true
+        },
+        {
+          id: "ig-reel-5",
+          url: "https://www.instagram.com/reel/Df1WMcBBRr7/",
+          type: "reel",
+          title: "Campus Meet-up Announcement at Canopy",
+          date: "2026-11-17",
+          caption: "Presidency School of Information Science campus meet-up invitation at the University Canopy.",
+          active: true
+        },
+        {
+          id: "ig-reel-6",
+          url: "https://www.instagram.com/reel/Dfl9VLOBT-3/",
+          type: "reel",
+          title: "ARENIUM'27 Pre-Launch Teaser",
+          date: "2026-11-11",
+          caption: "Pre-launch campaign teaser shared by the Presidency School of Information Science.",
+          active: true
+        }
+      ],
       registrations: [],
       team: [
         {
@@ -1437,6 +1604,20 @@ const FestDB = {
       regConfig.accommodationFee = defaults.settings.registrationConfig.accommodationFee || 500;
     }
 
+    const igConfig = {
+      ...defaults.settings.instagramConfig,
+      ...(parsedSettings.instagramConfig || {})
+    };
+
+    const festivalPosters = Array.isArray(parsedSettings.festivalPosters) && parsedSettings.festivalPosters.length
+      ? parsedSettings.festivalPosters.map((p, idx) => ({
+          id: (p && p.id) || `poster-${idx + 1}`,
+          title: (p && p.title) || `Festival Poster ${idx + 1}`,
+          src: resolveAssetPath(p && p.src, "images/arenium27-poster.jpg"),
+          active: p ? p.active !== false : true
+        }))
+      : defaults.settings.festivalPosters.map(p => ({ ...p }));
+
     const settings = {
       ...defaults.settings,
       ...parsedSettings,
@@ -1444,7 +1625,9 @@ const FestDB = {
       paymentGatewayUrlExternal: regConfig.paymentGatewayUrlExternal,
       paymentGatewayUrlGuest: regConfig.paymentGatewayUrlGuest,
       paymentGatewayUrlAccommodation: regConfig.paymentGatewayUrlAccommodation,
-      registrationConfig: regConfig
+      registrationConfig: regConfig,
+      instagramConfig: igConfig,
+      festivalPosters
     };
 
     if (!settings.registrationManualPdf && regConfig.manualPdf) {
@@ -1488,6 +1671,21 @@ const FestDB = {
       winners: Array.isArray(src.winners) ? src.winners : defaults.winners,
       sponsors: Array.isArray(src.sponsors) ? src.sponsors : defaults.sponsors,
       gallery: Array.isArray(src.gallery) ? src.gallery : defaults.gallery,
+      notices: Array.isArray(src.notices)
+        ? src.notices.map(n => ({
+            ...n,
+            published: n && n.published !== false,
+            pinned: Boolean(n && n.pinned),
+            priority: (n && n.priority) || "normal",
+            category: (n && n.category) || "Announcement"
+          }))
+        : defaults.notices,
+      instagramPosts: Array.isArray(src.instagramPosts)
+        ? src.instagramPosts.map(p => ({
+            ...p,
+            active: p && p.active !== false
+          }))
+        : defaults.instagramPosts,
       registrations: Array.isArray(src.registrations) ? src.registrations : defaults.registrations,
       certificates: Array.isArray(src.certificates) ? src.certificates : [],
       team: (Array.isArray(src.team) && src.team.length) ? src.team : defaults.team
@@ -1556,6 +1754,8 @@ const FestDB = {
     }
     if (slim.certificates) restoreArrAsset(targetData.certificates, source.certificates, "_slimmedFile", "fileUrl");
     if (slim.gallery) restoreArrAsset(targetData.gallery, source.gallery, "_slimmedSrc", "src");
+    if (slim.festivalPosters) restoreArrAsset(ts.festivalPosters, ss.festivalPosters, "_slimmedSrc", "src");
+    if (slim.notices) restoreArrAsset(targetData.notices, source.notices, "_slimmedAttachment", "attachmentUrl");
     delete targetData.__slimmedAssets;
     return true;
   },
@@ -1758,6 +1958,14 @@ const FestDB = {
     if (teamBytes > 0) {
       heavyItems.push({ label: "Our Team Photos", bytes: teamBytes });
     }
+    const noticeBytes = (payload.notices || []).reduce((sum, n) => sum + ((n && n.attachmentUrl && String(n.attachmentUrl).startsWith("data:")) ? n.attachmentUrl.length : 0), 0);
+    if (noticeBytes > 0) {
+      heavyItems.push({ label: "Notice Circular Attachments", bytes: noticeBytes });
+    }
+    const posterBytes = (s.festivalPosters || []).reduce((sum, p) => sum + ((p && p.src && String(p.src).startsWith("data:")) ? p.src.length : 0), 0);
+    if (posterBytes > 0) {
+      heavyItems.push({ label: "Official Homepage Posters", bytes: posterBytes });
+    }
     heavyItems.sort((a, b) => b.bytes - a.bytes);
 
     return {
@@ -1847,7 +2055,11 @@ const FestDB = {
     await offloadArr(cloned.leadership, "leader", "photo");
     await offloadArr(cloned.soisFaculty, "faculty", "photo");
     await offloadArr(cloned.gallery, "gallery", "src");
+    if (cloned.settings && Array.isArray(cloned.settings.festivalPosters)) {
+      await offloadArr(cloned.settings.festivalPosters, "fest_poster", "src");
+    }
     await offloadArr(cloned.certificates, "cert", "fileUrl");
+    await offloadArr(cloned.notices, "notice", "attachmentUrl");
 
     if (Array.isArray(cloned.events)) {
       for (let i = 0; i < cloned.events.length; i++) {
@@ -1923,6 +2135,11 @@ const FestDB = {
     if (Array.isArray(cloned.gallery)) {
       for (const g of cloned.gallery) {
         await shrinkField(g, "src", 1100, 820, 0.82, 240000, 280000);
+      }
+    }
+    if (cloned.settings && Array.isArray(cloned.settings.festivalPosters)) {
+      for (const p of cloned.settings.festivalPosters) {
+        await shrinkField(p, "src", 1200, 1600, 0.84, 320000, 360000);
       }
     }
     if (Array.isArray(cloned.certificates)) {
@@ -2083,6 +2300,13 @@ const FestDB = {
               cloudSettingsCopy.registrationConfig || {}
             );
           }
+          if ((localData.settings && localData.settings.instagramConfig) || cloudSettingsCopy.instagramConfig) {
+            mergedSettings.instagramConfig = Object.assign(
+              {},
+              (localData.settings && localData.settings.instagramConfig) || {},
+              cloudSettingsCopy.instagramConfig || {}
+            );
+          }
           if (mergedSettings.registrationManualPdf && mergedSettings.registrationConfig && mergedSettings.registrationConfig.manualPdf) {
             delete mergedSettings.registrationConfig.manualPdf;
           }
@@ -2175,7 +2399,7 @@ const FestDB = {
         }
 
         // Array-replaceable sections (preserve explicit empty deletions from Cloud)
-        ["winners", "sponsors", "gallery", "certificates"].forEach(key => {
+        ["winners", "sponsors", "gallery", "certificates", "notices", "instagramPosts"].forEach(key => {
           if (Array.isArray(cloudConfig[key])) {
             const v1 = JSON.stringify(localData[key] || []);
             const v2 = JSON.stringify(cloudConfig[key]);
@@ -2361,7 +2585,9 @@ document.addEventListener("DOMContentLoaded", () => {
   initOurTeamPage(db);
   initEventsPage(db);
   initMovingCardsMarquee(db);
+  initPosterShowcase(db);
   initSchedulePage(db);
+  initNoticePage(db);
   initWinnersPage(db);
   initCertificateStudio(db);
   initGalleryPage(db);
@@ -2376,7 +2602,9 @@ document.addEventListener("DOMContentLoaded", () => {
     if (typeof initMovingTicker === "function") initMovingTicker(targetDb);
     if (typeof initEventsPage === "function") initEventsPage(targetDb);
     if (typeof initMovingCardsMarquee === "function") initMovingCardsMarquee(targetDb);
+    if (typeof initPosterShowcase === "function") initPosterShowcase(targetDb);
     if (typeof initSchedulePage === "function") initSchedulePage(targetDb);
+    if (typeof initNoticePage === "function") initNoticePage(targetDb);
     if (typeof initWinnersPage === "function") initWinnersPage(targetDb);
     if (typeof initRegistrationButtons === "function") initRegistrationButtons(targetDb);
     if (typeof initTeamSections === "function") initTeamSections(targetDb);
@@ -2394,9 +2622,11 @@ document.addEventListener("DOMContentLoaded", () => {
     if (typeof renderAdminLeadership === "function") renderAdminLeadership(targetDb);
     if (typeof renderAdminTeam === "function") renderAdminTeam(targetDb);
     if (typeof renderAdminAnnouncements === "function") renderAdminAnnouncements(targetDb);
+    if (typeof renderAdminNotices === "function") renderAdminNotices(targetDb);
     if (typeof renderAdminWinners === "function") renderAdminWinners(targetDb);
     if (typeof renderAdminCertificates === "function") renderAdminCertificates(targetDb);
     if (typeof renderAdminSponsors === "function") renderAdminSponsors(targetDb);
+    if (typeof renderAdminPosters === "function") renderAdminPosters(targetDb);
     if (typeof renderAdminGallery === "function") renderAdminGallery(targetDb);
     if (typeof renderAdminSettings === "function") renderAdminSettings(targetDb);
     if (typeof syncGlobalRulebookLinks === "function") syncGlobalRulebookLinks(targetDb);
@@ -2465,12 +2695,21 @@ function initMovingTicker(db) {
 }
 
 // ==========================================================================
-// 3.1 MOVING CARDS MARQUEE (DYNAMIC HOME PAGE EVENT CAROUSEL)
+// 3.1 MOVING CARDS MARQUEE (DYNAMIC INTERACTIVE EVENTS CAROUSEL)
+// Continuous rAF auto-scroll with manual drag, touch swipe, wheel & prev/next
 // ==========================================================================
 function initMovingCardsMarquee(db) {
   try {
+    if (typeof window.__areniumMarqueeCleanup === "function") {
+      window.__areniumMarqueeCleanup();
+      window.__areniumMarqueeCleanup = null;
+    }
+
     const track = document.querySelector(".moving-cards-track");
     if (!track) return;
+    const scroller = document.getElementById("events-marquee-scroller") || track.closest(".moving-cards-marquee-wrapper");
+    const prevBtn = document.getElementById("events-marquee-prev");
+    const nextBtn = document.getElementById("events-marquee-next");
 
     const data = db || (window.FestDB && typeof FestDB.getData === "function" ? FestDB.getData() : null);
     const events = (data && Array.isArray(data.events) && data.events.length > 0)
@@ -2523,7 +2762,7 @@ function initMovingCardsMarquee(db) {
       const eventUrl = `events.html#${encodeURIComponent(ev.id || "")}`;
       const isClosed = globalRegClosed || (ev.registrationOpen === false);
       return `
-        <a href="${eventUrl}" class="moving-card-item" aria-label="Explore ${escapeStr(name)}">
+        <a href="${eventUrl}" class="moving-card-item" draggable="false" aria-label="Explore ${escapeStr(name)}">
           <div>
             <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
               <span class="team-card-tag">${escapeStr(tag)}</span>
@@ -2541,7 +2780,7 @@ function initMovingCardsMarquee(db) {
     };
 
     const singleSet = events.map(renderCard).join("");
-    // Render twice for seamless continuous infinite CSS marquee (-50% translation)
+    // Duplicate set for seamless bidirectional infinite scrolling
     track.innerHTML = singleSet + singleSet;
 
     // Update summary text if present
@@ -2553,11 +2792,542 @@ function initMovingCardsMarquee(db) {
     if (browseBtn) {
       browseBtn.textContent = `BROWSE ALL ${events.length} ARENAS`;
     }
+
+    if (!scroller) return;
+
+    const prefersReducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)");
+    const getHalfWidth = () => Math.max(0, track.scrollWidth / 2);
+    const getCardStride = () => {
+      const firstCard = track.querySelector(".moving-card-item");
+      if (!firstCard) return 324;
+      const styles = window.getComputedStyle(track);
+      const gap = parseFloat(styles.columnGap || styles.gap || "24") || 24;
+      return firstCard.getBoundingClientRect().width + gap;
+    };
+
+    const state = {
+      rafId: 0,
+      stepRafId: 0,
+      lastTs: 0,
+      autoPos: scroller.scrollLeft || 0,
+      lastProgrammaticTarget: scroller.scrollLeft || 0,
+      lastProgrammaticTs: 0,
+      isHovered: false,
+      isFocused: false,
+      isTouchActive: false,
+      isDragging: false,
+      manualPauseUntil: 0,
+      suppressClickUntil: 0,
+      dragMoved: false,
+      dragStartX: 0,
+      dragStartScroll: 0
+    };
+
+    const writeScroller = (nextLeft) => {
+      state.lastProgrammaticTarget = nextLeft;
+      state.lastProgrammaticTs = performance.now();
+      scroller.scrollLeft = nextLeft;
+    };
+
+    const pauseAuto = (ms = 2000) => {
+      state.manualPauseUntil = Math.max(state.manualPauseUntil, Date.now() + ms);
+    };
+
+    const wrapScrollPos = (pos) => {
+      const hw = getHalfWidth();
+      if (hw <= 0) return Math.max(0, pos);
+      let next = pos % hw;
+      if (next < 0) next += hw;
+      return next;
+    };
+
+    const cancelStepAnimation = () => {
+      if (state.stepRafId) {
+        cancelAnimationFrame(state.stepRafId);
+        state.stepRafId = 0;
+      }
+    };
+
+    const stepMarquee = (direction) => {
+      cancelStepAnimation();
+      pauseAuto(2200);
+      const hw = getHalfWidth();
+      const stride = getCardStride();
+      let start = scroller.scrollLeft;
+
+      if (hw > 0) {
+        if (direction < 0 && start - stride < 0) {
+          start += hw;
+          writeScroller(start);
+        } else if (direction > 0 && start + stride > hw * 1.85) {
+          start -= hw;
+          writeScroller(start);
+        }
+      }
+
+      const delta = direction * stride;
+      const duration = 360;
+      const animStart = performance.now();
+
+      const animateStep = (now) => {
+        const t = Math.min(1, (now - animStart) / duration);
+        const eased = 1 - Math.pow(1 - t, 3);
+        writeScroller(start + delta * eased);
+        state.autoPos = scroller.scrollLeft;
+
+        if (t < 1) {
+          state.stepRafId = requestAnimationFrame(animateStep);
+        } else {
+          state.stepRafId = 0;
+          if (hw > 0) {
+            const wrapped = wrapScrollPos(scroller.scrollLeft);
+            if (Math.abs(wrapped - scroller.scrollLeft) > 1) {
+              writeScroller(wrapped);
+            }
+          }
+          state.autoPos = scroller.scrollLeft;
+        }
+      };
+
+      state.stepRafId = requestAnimationFrame(animateStep);
+    };
+
+    const autoLoop = (now) => {
+      if (!state.lastTs) state.lastTs = now;
+      const dt = Math.min(0.06, Math.max(0, (now - state.lastTs) / 1000));
+      state.lastTs = now;
+
+      const reduced = Boolean(prefersReducedMotion && prefersReducedMotion.matches);
+      const isPaused =
+        reduced ||
+        document.hidden ||
+        state.isHovered ||
+        state.isFocused ||
+        state.isDragging ||
+        state.isTouchActive ||
+        Boolean(state.stepRafId) ||
+        Date.now() < state.manualPauseUntil;
+
+      if (!isPaused) {
+        const hw = getHalfWidth();
+        if (hw > 0) {
+          if (Math.abs(scroller.scrollLeft - state.autoPos) > 4) {
+            state.autoPos = scroller.scrollLeft;
+          }
+          state.autoPos += 46 * dt; // Continuous gentle scroll (~46px/s)
+          if (state.autoPos >= hw) {
+            state.autoPos -= hw;
+          }
+          writeScroller(state.autoPos);
+        }
+      } else if (!state.stepRafId) {
+        state.autoPos = scroller.scrollLeft;
+      }
+
+      state.rafId = requestAnimationFrame(autoLoop);
+    };
+
+    const onMouseEnter = () => { state.isHovered = true; };
+    const onMouseLeave = () => { state.isHovered = false; state.autoPos = scroller.scrollLeft; };
+    const onFocusIn = () => { state.isFocused = true; };
+    const onFocusOut = () => { state.isFocused = false; };
+    const onTouchStart = () => {
+      cancelStepAnimation();
+      state.isTouchActive = true;
+      pauseAuto(2000);
+    };
+    const onTouchEnd = () => {
+      state.isTouchActive = false;
+      state.autoPos = scroller.scrollLeft;
+      pauseAuto(1600);
+    };
+
+    const onScroll = () => {
+      const now = performance.now();
+      const isRecentProgrammatic = (now - state.lastProgrammaticTs) < 160;
+      const nearProgrammaticTarget = Math.abs(scroller.scrollLeft - state.lastProgrammaticTarget) <= 3;
+      if (isRecentProgrammatic && nearProgrammaticTarget) {
+        return;
+      }
+      const hw = getHalfWidth();
+      if (hw > 0 && scroller.scrollLeft >= hw) {
+        writeScroller(scroller.scrollLeft - hw);
+      }
+      state.autoPos = scroller.scrollLeft;
+      if (!state.stepRafId && !state.isDragging) {
+        pauseAuto(1800);
+      }
+    };
+
+    const onWheel = (e) => {
+      if (!e.shiftKey && Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+      cancelStepAnimation();
+      pauseAuto(2000);
+      const hw = getHalfWidth();
+      const horizontalDelta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      if (e.shiftKey && Math.abs(e.deltaX) < Math.abs(e.deltaY)) {
+        e.preventDefault();
+        let next = scroller.scrollLeft + horizontalDelta;
+        if (hw > 0) {
+          if (next < 0) next += hw;
+          else if (next >= hw) next -= hw;
+        }
+        writeScroller(next);
+        state.autoPos = scroller.scrollLeft;
+        return;
+      }
+      if (hw > 0 && horizontalDelta < 0 && scroller.scrollLeft <= 2) {
+        writeScroller(scroller.scrollLeft + hw);
+        state.autoPos = scroller.scrollLeft;
+      }
+    };
+
+    const onPointerDown = (e) => {
+      if (e.pointerType !== "mouse" || e.button !== 0) return;
+      cancelStepAnimation();
+      state.isDragging = true;
+      state.dragMoved = false;
+      state.dragStartX = e.clientX;
+      state.dragStartScroll = scroller.scrollLeft;
+      pauseAuto(2000);
+    };
+
+    const onWindowPointerMove = (e) => {
+      if (!state.isDragging) return;
+      const dx = e.clientX - state.dragStartX;
+      if (Math.abs(dx) > 6) {
+        if (!state.dragMoved) {
+          state.dragMoved = true;
+          scroller.classList.add("is-dragging");
+        }
+      }
+      if (!state.dragMoved) return;
+
+      const hw = getHalfWidth();
+      let target = state.dragStartScroll - dx;
+      if (hw > 0) {
+        if (target < 0) {
+          state.dragStartScroll += hw;
+          target += hw;
+        } else if (target >= hw * 1.9) {
+          state.dragStartScroll -= hw;
+          target -= hw;
+        }
+      }
+      writeScroller(target);
+      state.autoPos = scroller.scrollLeft;
+      pauseAuto(2000);
+    };
+
+    const onWindowPointerUp = () => {
+      if (!state.isDragging) return;
+      if (state.dragMoved) {
+        state.suppressClickUntil = Date.now() + 180;
+        scroller.classList.remove("is-dragging");
+      }
+      state.isDragging = false;
+      state.dragMoved = false;
+      state.autoPos = scroller.scrollLeft;
+    };
+
+    const onScrollerClickCapture = (e) => {
+      if (Date.now() < state.suppressClickUntil) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+
+    const onKeyDown = (e) => {
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        stepMarquee(-1);
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        stepMarquee(1);
+      }
+    };
+
+    const onPrevClick = () => stepMarquee(-1);
+    const onNextClick = () => stepMarquee(1);
+
+    scroller.addEventListener("mouseenter", onMouseEnter);
+    scroller.addEventListener("mouseleave", onMouseLeave);
+    scroller.addEventListener("focusin", onFocusIn);
+    scroller.addEventListener("focusout", onFocusOut);
+    scroller.addEventListener("touchstart", onTouchStart, { passive: true });
+    scroller.addEventListener("touchend", onTouchEnd, { passive: true });
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    scroller.addEventListener("wheel", onWheel, { passive: false });
+    scroller.addEventListener("pointerdown", onPointerDown);
+    scroller.addEventListener("click", onScrollerClickCapture, true);
+    scroller.addEventListener("keydown", onKeyDown);
+    window.addEventListener("pointermove", onWindowPointerMove);
+    window.addEventListener("pointerup", onWindowPointerUp);
+    window.addEventListener("pointercancel", onWindowPointerUp);
+    if (prevBtn) prevBtn.addEventListener("click", onPrevClick);
+    if (nextBtn) nextBtn.addEventListener("click", onNextClick);
+
+    state.rafId = requestAnimationFrame(autoLoop);
+
+    window.__areniumMarqueeCleanup = () => {
+      if (state.rafId) cancelAnimationFrame(state.rafId);
+      cancelStepAnimation();
+      scroller.classList.remove("is-dragging");
+      scroller.removeEventListener("mouseenter", onMouseEnter);
+      scroller.removeEventListener("mouseleave", onMouseLeave);
+      scroller.removeEventListener("focusin", onFocusIn);
+      scroller.removeEventListener("focusout", onFocusOut);
+      scroller.removeEventListener("touchstart", onTouchStart);
+      scroller.removeEventListener("touchend", onTouchEnd);
+      scroller.removeEventListener("scroll", onScroll);
+      scroller.removeEventListener("wheel", onWheel);
+      scroller.removeEventListener("pointerdown", onPointerDown);
+      scroller.removeEventListener("click", onScrollerClickCapture, true);
+      scroller.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("pointermove", onWindowPointerMove);
+      window.removeEventListener("pointerup", onWindowPointerUp);
+      window.removeEventListener("pointercancel", onWindowPointerUp);
+      if (prevBtn) prevBtn.removeEventListener("click", onPrevClick);
+      if (nextBtn) nextBtn.removeEventListener("click", onNextClick);
+    };
   } catch (err) {
     console.error("Moving cards marquee init error:", err);
   }
 }
 window.initMovingCardsMarquee = initMovingCardsMarquee;
+
+// ==========================================================================
+// 3.2 OFFICIAL FESTIVAL POSTER CAROUSEL (8s AUTO-ROTATION + MANUAL < / >)
+// ==========================================================================
+function initPosterShowcase(db) {
+  try {
+    const carousel = document.getElementById("official-poster-carousel");
+    const imgEl = document.getElementById("poster-carousel-img");
+    const zoomLink = document.getElementById("poster-carousel-zoom-link");
+    const ctaViewBtn = document.getElementById("poster-cta-view-btn");
+    const prevBtn = document.getElementById("poster-prev-btn");
+    const nextBtn = document.getElementById("poster-next-btn");
+    const dotsEl = document.getElementById("poster-carousel-dots");
+    const counterEl = document.getElementById("poster-carousel-counter");
+
+    if (!carousel || !imgEl) return;
+
+    if (typeof window.__areniumPosterCleanup === "function") {
+      window.__areniumPosterCleanup();
+      window.__areniumPosterCleanup = null;
+    }
+
+    const data = db || (window.FestDB && typeof FestDB.getData === "function" ? FestDB.getData() : null);
+    const rawPosters = (data && data.settings && Array.isArray(data.settings.festivalPosters))
+      ? data.settings.festivalPosters
+      : [];
+    const posters = rawPosters
+      .filter(p => p && p.src && p.active !== false)
+      .map((p, idx) => ({
+        id: p.id || `poster-${idx + 1}`,
+        title: p.title || `ARENIUM'27 Official Poster ${idx + 1}`,
+        src: resolveAssetPath(p.src, "images/arenium27-poster.jpg")
+      }));
+
+    if (posters.length === 0) {
+      posters.push({
+        id: "poster-official-1",
+        title: "ARENIUM'27 Official Poster - The Arena of Innovation",
+        src: "images/arenium27-poster.jpg"
+      });
+    }
+
+    const POSTER_AUTO_INTERVAL_MS = 8000;
+    const prefersReducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)");
+
+    let currentIndex = Number.isInteger(window.__areniumPosterIndex) ? window.__areniumPosterIndex : 0;
+    if (currentIndex < 0 || currentIndex >= posters.length) currentIndex = 0;
+
+    let timerId = 0;
+    let fadeTimer = 0;
+    let isHovered = false;
+    let isFocused = false;
+    let touchStartX = 0;
+
+    const renderDots = () => {
+      if (!dotsEl) return;
+      dotsEl.innerHTML = "";
+      posters.forEach((p, idx) => {
+        const dot = document.createElement("button");
+        dot.type = "button";
+        dot.className = "poster-carousel-dot" + (idx === currentIndex ? " active" : "");
+        dot.setAttribute("aria-label", `View ${p.title || ("poster " + (idx + 1))}`);
+        dot.setAttribute("aria-pressed", idx === currentIndex ? "true" : "false");
+        dot.addEventListener("click", () => {
+          showSlide(idx, { animate: true, resetTimer: true });
+        });
+        dotsEl.appendChild(dot);
+      });
+    };
+
+    const syncControls = () => {
+      if (counterEl) {
+        counterEl.textContent = `${currentIndex + 1} / ${posters.length}`;
+      }
+      if (dotsEl) {
+        const dots = dotsEl.querySelectorAll(".poster-carousel-dot");
+        dots.forEach((d, idx) => {
+          const active = idx === currentIndex;
+          d.classList.toggle("active", active);
+          d.setAttribute("aria-pressed", active ? "true" : "false");
+        });
+      }
+      if (prevBtn) prevBtn.title = posters.length > 1 ? "Previous poster (<)" : "Poster 1 of 1 (add more in Admin → Gallery & Posters)";
+      if (nextBtn) nextBtn.title = posters.length > 1 ? "Next poster (>)" : "Poster 1 of 1 (add more in Admin → Gallery & Posters)";
+    };
+
+    const stopAutoTimer = () => {
+      if (timerId) {
+        clearInterval(timerId);
+        timerId = 0;
+      }
+    };
+
+    const startAutoTimer = () => {
+      stopAutoTimer();
+      if (posters.length <= 1) return;
+      if (prefersReducedMotion && prefersReducedMotion.matches) return;
+      if (isHovered || isFocused || document.hidden) return;
+      timerId = setInterval(() => {
+        showSlide(currentIndex + 1, { animate: true, resetTimer: false });
+      }, POSTER_AUTO_INTERVAL_MS);
+    };
+
+    const showSlide = (nextIdx, options = {}) => {
+      const { animate = true, resetTimer = false } = options;
+      const normalized = ((nextIdx % posters.length) + posters.length) % posters.length;
+      const slide = posters[normalized];
+      const changed = normalized !== currentIndex || imgEl.getAttribute("data-loaded-id") !== slide.id;
+      currentIndex = normalized;
+      window.__areniumPosterIndex = currentIndex;
+
+      if (zoomLink) {
+        zoomLink.href = slide.src;
+        zoomLink.title = `Click to view full high-resolution: ${slide.title}`;
+      }
+      if (ctaViewBtn) {
+        ctaViewBtn.href = slide.src;
+      }
+
+      const applySrc = () => {
+        imgEl.setAttribute("data-loaded-id", slide.id);
+        imgEl.src = slide.src;
+        imgEl.alt = slide.title || "ARENIUM'27 Official Poster";
+        imgEl.onerror = () => {
+          imgEl.onerror = null;
+          imgEl.src = "images/arenium27-poster.jpg";
+        };
+        imgEl.classList.remove("is-fading");
+      };
+
+      if (fadeTimer) {
+        clearTimeout(fadeTimer);
+        fadeTimer = 0;
+      }
+
+      if (animate && changed) {
+        imgEl.classList.add("is-fading");
+        fadeTimer = setTimeout(applySrc, 140);
+      } else {
+        applySrc();
+      }
+
+      // Preload next slide in the background
+      if (posters.length > 1) {
+        const upcoming = posters[(currentIndex + 1) % posters.length];
+        if (upcoming && upcoming.src) {
+          const preload = new Image();
+          preload.src = upcoming.src;
+        }
+      }
+
+      syncControls();
+      if (resetTimer) startAutoTimer();
+    };
+
+    const onPrev = () => {
+      if (posters.length === 1) {
+        imgEl.classList.add("is-fading");
+        setTimeout(() => imgEl.classList.remove("is-fading"), 150);
+        return;
+      }
+      showSlide(currentIndex - 1, { animate: true, resetTimer: true });
+    };
+
+    const onNext = () => {
+      if (posters.length === 1) {
+        imgEl.classList.add("is-fading");
+        setTimeout(() => imgEl.classList.remove("is-fading"), 150);
+        return;
+      }
+      showSlide(currentIndex + 1, { animate: true, resetTimer: true });
+    };
+
+    const onMouseEnter = () => { isHovered = true; stopAutoTimer(); };
+    const onMouseLeave = () => { isHovered = false; startAutoTimer(); };
+    const onFocusIn = () => { isFocused = true; stopAutoTimer(); };
+    const onFocusOut = () => { isFocused = false; startAutoTimer(); };
+    const onVisibility = () => {
+      if (document.hidden) stopAutoTimer();
+      else startAutoTimer();
+    };
+    const onKeyDown = (e) => {
+      if (e.key === "ArrowLeft") { e.preventDefault(); onPrev(); }
+      else if (e.key === "ArrowRight") { e.preventDefault(); onNext(); }
+    };
+    const onTouchStart = (e) => {
+      touchStartX = (e.touches && e.touches[0]) ? e.touches[0].clientX : 0;
+    };
+    const onTouchEnd = (e) => {
+      if (!touchStartX || posters.length <= 1) return;
+      const endX = (e.changedTouches && e.changedTouches[0]) ? e.changedTouches[0].clientX : 0;
+      const diff = endX - touchStartX;
+      touchStartX = 0;
+      if (Math.abs(diff) > 40) {
+        if (diff > 0) onPrev();
+        else onNext();
+      }
+    };
+
+    renderDots();
+    showSlide(currentIndex, { animate: false, resetTimer: false });
+    startAutoTimer();
+
+    if (prevBtn) prevBtn.addEventListener("click", onPrev);
+    if (nextBtn) nextBtn.addEventListener("click", onNext);
+    carousel.addEventListener("mouseenter", onMouseEnter);
+    carousel.addEventListener("mouseleave", onMouseLeave);
+    carousel.addEventListener("focusin", onFocusIn);
+    carousel.addEventListener("focusout", onFocusOut);
+    carousel.addEventListener("keydown", onKeyDown);
+    carousel.addEventListener("touchstart", onTouchStart, { passive: true });
+    carousel.addEventListener("touchend", onTouchEnd, { passive: true });
+    document.addEventListener("visibilitychange", onVisibility);
+
+    window.__areniumPosterCleanup = () => {
+      stopAutoTimer();
+      if (fadeTimer) clearTimeout(fadeTimer);
+      if (prevBtn) prevBtn.removeEventListener("click", onPrev);
+      if (nextBtn) nextBtn.removeEventListener("click", onNext);
+      carousel.removeEventListener("mouseenter", onMouseEnter);
+      carousel.removeEventListener("mouseleave", onMouseLeave);
+      carousel.removeEventListener("focusin", onFocusIn);
+      carousel.removeEventListener("focusout", onFocusOut);
+      carousel.removeEventListener("keydown", onKeyDown);
+      carousel.removeEventListener("touchstart", onTouchStart);
+      carousel.removeEventListener("touchend", onTouchEnd);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  } catch (err) {
+    console.error("Poster showcase init error:", err);
+  }
+}
+window.initPosterShowcase = initPosterShowcase;
 
 // ==========================================================================
 // 4. REGISTRATION BUTTONS BINDING
@@ -3399,6 +4169,418 @@ function initSchedulePage(db) {
     console.error("Error initializing schedule ladder timeline:", err);
   }
 }
+
+// ==========================================================================
+// 12.5. OFFICIAL NOTICE BOARD & INSTAGRAM FEED (NOTICE.HTML)
+// ==========================================================================
+function sanitizeNoticeSafeUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") return "";
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return "";
+  if (/^(javascript|vbscript|data:text\/html):/i.test(trimmed)) return "";
+  if (/^(https?:\/\/|mailto:|tel:|\/|#|images\/|data:application\/pdf;base64,|data:image\/)/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (/^[a-zA-Z0-9_.\-/?#=&%]+$/.test(trimmed)) {
+    return trimmed;
+  }
+  return "";
+}
+
+function parseInstagramTarget(rawInput, fallbackHandle = "arenium.official") {
+  const cleanHandle = (val) => String(val || fallbackHandle || "arenium.official").replace(/^@+/, "").replace(/[^a-zA-Z0-9._]/g, "") || "arenium.official";
+  const raw = String(rawInput || "").trim();
+  const postMatch = raw.match(/instagram\.com\/(?:[^\/]+\/)?(reel|reels|p|tv)\/([A-Za-z0-9_-]+)/i);
+  if (postMatch) {
+    const rawKind = postMatch[1].toLowerCase();
+    const kind = rawKind === "reels" ? "reel" : rawKind;
+    const shortcode = postMatch[2];
+    return {
+      isPost: true,
+      kind,
+      shortcode,
+      permalink: `https://www.instagram.com/${kind}/${shortcode}/`,
+      embedUrl: `https://www.instagram.com/${kind}/${shortcode}/embed/`
+    };
+  }
+  const profileMatch = raw.match(/instagram\.com\/([A-Za-z0-9._]+)\/?/i);
+  const handle = profileMatch ? cleanHandle(profileMatch[1]) : cleanHandle(raw.startsWith("http") ? fallbackHandle : raw);
+  return {
+    isPost: false,
+    kind: "profile",
+    handle,
+    permalink: `https://www.instagram.com/${handle}`,
+    embedUrl: `https://www.instagram.com/${handle}/embed/`
+  };
+}
+window.parseInstagramTarget = parseInstagramTarget;
+
+function formatNoticeFormalDate(dateVal) {
+  if (!dateVal) return "";
+  const str = String(dateVal).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+    const dt = new Date(`${str}T00:00:00`);
+    if (!Number.isNaN(dt.getTime())) {
+      return dt.toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
+    }
+  }
+  return str;
+}
+
+function openNoticeAttachment(encodedUrl, encodedName) {
+  const url = decodeURIComponent(encodedUrl || "");
+  const name = decodeURIComponent(encodedName || "Notice_Attachment");
+  if (!url) return;
+  if (url.startsWith("data:application/pdf") || /\.pdf(\?|$)/i.test(url)) {
+    if (typeof openPdfInNewTab === "function") {
+      openPdfInNewTab(url, name.toLowerCase().endsWith(".pdf") ? name : `${name}.pdf`);
+      return;
+    }
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+window.openNoticeAttachment = openNoticeAttachment;
+
+function renderInstagramShowcaseCards(postsList, targetProfile, handleText) {
+  const postsGrid = document.getElementById("notice-ig-posts-grid");
+  const postsWrapper = document.getElementById("notice-ig-posts-wrapper");
+  if (!postsGrid || !postsWrapper) return;
+
+  const validPosts = (Array.isArray(postsList) ? postsList : []).filter(p => p && p.active !== false && p.url);
+  if (validPosts.length === 0) {
+    postsWrapper.style.display = "none";
+    return;
+  }
+
+  postsWrapper.style.display = "block";
+  const renderSig = JSON.stringify(validPosts.map(p => ({ id: p.id, url: p.url, title: p.title, caption: p.caption, date: p.date, thumb: p.thumbnailUrl })));
+  if (postsGrid.getAttribute("data-render-sig") === renderSig) return;
+  postsGrid.setAttribute("data-render-sig", renderSig);
+  postsGrid.innerHTML = "";
+
+  validPosts.forEach(p => {
+    const parsed = parseInstagramTarget(p.url, targetProfile.handle);
+    if (!parsed.isPost) return;
+
+    const typeLabel = parsed.kind === "reel" ? "REEL" : (parsed.kind === "tv" ? "VIDEO" : "POST");
+    const mediaThumbUrl = p.thumbnailUrl || `https://www.instagram.com/p/${encodeURIComponent(parsed.shortcode)}/media/?size=l`;
+    const card = document.createElement("article");
+    card.className = "editorial-card notice-ig-post-card";
+    card.innerHTML = `
+      <div class="notice-ig-post-head">
+        <span class="team-card-tag">${escapeHtml(typeLabel)}</span>
+        ${p.date ? `<span class="notice-ig-post-date">${escapeHtml(formatNoticeFormalDate(p.date))}</span>` : ""}
+      </div>
+      ${p.title ? `<h4 class="notice-ig-post-title">${escapeHtml(p.title)}</h4>` : ""}
+      <a href="${escapeHtml(parsed.permalink)}" target="_blank" rel="noopener noreferrer" class="notice-ig-media-link" aria-label="Open ${escapeHtml(p.title || typeLabel)} on Instagram">
+        <img
+          src="${escapeHtml(mediaThumbUrl)}"
+          alt="${escapeHtml(p.title || `Instagram ${typeLabel}`)}"
+          class="notice-ig-media-img"
+          loading="lazy"
+          referrerpolicy="no-referrer"
+          onerror="this.onerror=null;this.src='images/arenium27-poster.jpg';">
+        <span class="notice-ig-media-badge">
+          ${parsed.kind === "reel"
+            ? `<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6,4 20,12 6,20"></polygon></svg><span>Watch Reel ↗</span>`
+            : `<span>View Post ↗</span>`}
+        </span>
+      </a>
+      ${p.caption ? `<p class="notice-ig-post-caption">${escapeHtml(p.caption)}</p>` : ""}
+      <div class="notice-ig-post-footer">
+        <span style="font-size: 0.78rem; font-weight: 700; color: #0F172A;">${escapeHtml(handleText)}</span>
+        <a href="${escapeHtml(parsed.permalink)}" target="_blank" rel="noopener noreferrer" class="btn-pill-outline" style="font-size: 0.76rem; padding: 0.3rem 0.85rem;">
+          Open on Instagram ↗
+        </a>
+      </div>
+    `;
+    postsGrid.appendChild(card);
+  });
+}
+
+function renderInstagramProfileStrip(postsList, targetProfile, handleText, igCfg) {
+  const frameWrap = document.getElementById("notice-ig-profile-frame-wrap");
+  if (!frameWrap) return;
+
+  const activePosts = (Array.isArray(postsList) ? postsList : []).filter(p => p && p.active !== false && p.url);
+  const stripSig = JSON.stringify({
+    handle: targetProfile.handle,
+    displayName: igCfg.displayName || "ARENIUM'27 | Tech Fest",
+    items: activePosts.slice(0, 6).map(p => ({ url: p.url, title: p.title, thumb: p.thumbnailUrl }))
+  });
+  if (frameWrap.getAttribute("data-ig-profile-sig") === stripSig) return;
+  frameWrap.setAttribute("data-ig-profile-sig", stripSig);
+
+  const tilesHtml = activePosts.slice(0, 6).map(p => {
+    const parsed = parseInstagramTarget(p.url, targetProfile.handle);
+    if (!parsed.isPost) return "";
+    const thumb = p.thumbnailUrl || `https://www.instagram.com/p/${encodeURIComponent(parsed.shortcode)}/media/?size=l`;
+    const typeLabel = parsed.kind === "reel" ? "REEL" : "POST";
+    return `
+      <a href="${escapeHtml(parsed.permalink)}" target="_blank" rel="noopener noreferrer" class="notice-ig-strip-tile" title="${escapeHtml(p.title || typeLabel)}">
+        <img src="${escapeHtml(thumb)}" alt="${escapeHtml(p.title || typeLabel)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='images/arenium27-poster.jpg';">
+        <span class="notice-ig-strip-pill">${escapeHtml(typeLabel)}</span>
+      </a>
+    `;
+  }).join("");
+
+  frameWrap.innerHTML = `
+    <div class="notice-ig-account-summary">
+      <div class="notice-ig-account-identity">
+        <img src="images/logo_emblem.png?v=2027_LOGO_EMBLEM" alt="${escapeHtml(handleText)}" class="notice-ig-account-avatar" width="60" height="60">
+        <div>
+          <div class="notice-ig-account-name">${escapeHtml(igCfg.displayName || "ARENIUM'27 | Tech Fest")}</div>
+          <div class="notice-ig-account-handle">${escapeHtml(handleText)} · Official Public Instagram Channel</div>
+          <p class="notice-ig-account-bio">
+            School of Information Science, Presidency University, Bengaluru · Technology, Innovation &amp; National Inter-College Competitions (4–5 February 2027).
+          </p>
+        </div>
+      </div>
+      <div class="notice-ig-account-actions">
+        <a href="${escapeHtml(targetProfile.permalink)}" target="_blank" rel="noopener noreferrer" class="btn-pill-solid" style="text-decoration:none;">
+          Follow ${escapeHtml(handleText)} ↗
+        </a>
+      </div>
+    </div>
+    ${tilesHtml ? `<div class="notice-ig-strip-grid" aria-label="Latest Instagram Posts and Reels Preview">${tilesHtml}</div>` : ""}
+  `;
+}
+
+function initNoticePage(db) {
+  try {
+    const noticesContainer = document.getElementById("notices-list-container");
+    const igSection = document.getElementById("instagram-updates-section");
+    if (!noticesContainer && !igSection) return;
+
+    const currentDb = db || FestDB.getData();
+    const settings = currentDb.settings || {};
+
+    // 1. Official Bulletin Banner
+    const bulletinBanner = document.getElementById("notice-breaking-banner");
+    const bulletinText = document.getElementById("notice-breaking-text");
+    if (bulletinBanner && bulletinText) {
+      const announcementVal = (settings.announcement || "").trim();
+      const showBulletin = settings.showBreakingNotice !== false && Boolean(announcementVal);
+      bulletinBanner.style.display = showBulletin ? "block" : "none";
+      if (showBulletin) {
+        bulletinText.textContent = announcementVal;
+      }
+    }
+
+    // 2. Notices Render + Filter + Search
+    if (noticesContainer) {
+      window.__noticePageFilter = window.__noticePageFilter || "all";
+      window.__noticePageQuery = window.__noticePageQuery || "";
+
+      const renderNoticesList = () => {
+        const latestDb = FestDB.getData();
+        const activeFilter = window.__noticePageFilter || "all";
+        const query = (window.__noticePageQuery || "").trim().toLowerCase();
+
+        const published = (Array.isArray(latestDb.notices) ? latestDb.notices : [])
+          .filter(n => n && n.published !== false)
+          .sort((a, b) => {
+            if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+            return String(b.date || "").localeCompare(String(a.date || ""));
+          });
+
+        const filtered = published.filter(n => {
+          const matchesCat = activeFilter === "all" || String(n.category || "").toLowerCase() === activeFilter.toLowerCase();
+          if (!matchesCat) return false;
+          if (!query) return true;
+          const hay = [n.title, n.summary, n.circularNo, n.category, n.issuedBy].filter(Boolean).join(" ").toLowerCase();
+          return hay.includes(query);
+        });
+
+        const countEl = document.getElementById("notice-results-count");
+        if (countEl) {
+          countEl.textContent = `Showing ${filtered.length} of ${published.length} Official Notice${published.length === 1 ? "" : "s"}`;
+        }
+
+        noticesContainer.innerHTML = "";
+
+        if (filtered.length === 0) {
+          noticesContainer.innerHTML = `
+            <div class="editorial-card" style="grid-column: 1 / -1; text-align: center; padding: 3rem 1.8rem; background: #FFFFFF;">
+              <span class="team-card-tag" style="margin: 0 auto 0.8rem;">NOTICE ARCHIVE</span>
+              <h3 class="notice-card-title">No Official Notices Match This Filter</h3>
+              <p class="notice-card-summary" style="max-width: 520px; margin: 0.4rem auto 0 !important;">
+                ${published.length === 0 ? "No official circulars or announcements have been published yet. Please check back shortly." : "Try clearing the search query or selecting All Notices above."}
+              </p>
+            </div>
+          `;
+          return;
+        }
+
+        filtered.forEach(n => {
+          const priority = String(n.priority || "normal").toLowerCase();
+          const card = document.createElement("article");
+          card.className = `editorial-card notice-item-card${priority === "urgent" ? " is-urgent" : (priority === "important" ? " is-important" : "")}`;
+
+          const priorityBadge = priority === "urgent"
+            ? `<span class="notice-priority-pill priority-urgent">Urgent</span>`
+            : (priority === "important" ? `<span class="notice-priority-pill priority-important">Important</span>` : "");
+
+          const pinnedBadge = n.pinned ? `<span class="notice-priority-pill priority-pinned">Pinned</span>` : "";
+
+          const formattedDate = formatNoticeFormalDate(n.date);
+          const safeSummaryHtml = escapeHtml(n.summary || "").replace(/\n/g, "<br>");
+          const safeAttachment = sanitizeNoticeSafeUrl(n.attachmentUrl || "");
+          const safeLinkUrl = sanitizeNoticeSafeUrl(n.linkUrl || "");
+          const isExternalLink = /^https?:\/\//i.test(safeLinkUrl) || /\.pdf(\?|$)/i.test(safeLinkUrl);
+
+          const actionsHtml = (safeAttachment || safeLinkUrl) ? `
+            <div class="notice-card-actions">
+              ${safeAttachment ? `
+                <button type="button" class="btn-pill-outline" onclick="openNoticeAttachment('${encodeURIComponent(safeAttachment)}', '${encodeURIComponent(n.attachmentName || n.title || 'Circular')}')">
+                  ${escapeHtml(n.attachmentName ? `Attachment: ${n.attachmentName}` : "View Official Attachment")} ↗
+                </button>
+              ` : ""}
+              ${safeLinkUrl ? `
+                <a href="${escapeHtml(safeLinkUrl)}" ${isExternalLink ? 'target="_blank" rel="noopener noreferrer"' : ''} class="btn-pill-solid">
+                  ${escapeHtml(n.linkLabel || "View Details")} ${isExternalLink ? "↗" : ""}
+                </a>
+              ` : ""}
+            </div>
+          ` : "";
+
+          card.innerHTML = `
+            <div>
+              <div class="notice-card-top">
+                <div class="notice-badges-group">
+                  <span class="team-card-tag">${escapeHtml(n.category || "Announcement")}</span>
+                  ${pinnedBadge}
+                  ${priorityBadge}
+                </div>
+                <div class="notice-meta-right">
+                  ${n.circularNo ? `<span class="notice-circular-no">${escapeHtml(n.circularNo)}</span>` : ""}
+                  ${formattedDate ? `<span>${escapeHtml(formattedDate)}</span>` : ""}
+                </div>
+              </div>
+              <h3 class="notice-card-title">${escapeHtml(n.title || "Official Notice")}</h3>
+              ${n.issuedBy ? `<div class="notice-issued-by">Issued by: ${escapeHtml(n.issuedBy)}</div>` : ""}
+              <p class="notice-card-summary">${safeSummaryHtml}</p>
+            </div>
+            ${actionsHtml}
+          `;
+          noticesContainer.appendChild(card);
+        });
+      };
+
+      const filterBtns = document.querySelectorAll("#notice-filter-chips .filter-chip[data-notice-filter]");
+      filterBtns.forEach(btn => {
+        if (!btn.dataset.noticeBound) {
+          btn.dataset.noticeBound = "1";
+          btn.addEventListener("click", () => {
+            filterBtns.forEach(b => b.classList.remove("active"));
+            btn.classList.add("active");
+            window.__noticePageFilter = btn.getAttribute("data-notice-filter") || "all";
+            renderNoticesList();
+          });
+        }
+      });
+
+      const searchInput = document.getElementById("notice-search-input");
+      if (searchInput && !searchInput.dataset.noticeBound) {
+        searchInput.dataset.noticeBound = "1";
+        searchInput.value = window.__noticePageQuery || "";
+        searchInput.addEventListener("input", (e) => {
+          window.__noticePageQuery = e.target.value || "";
+          renderNoticesList();
+        });
+      }
+
+      renderNoticesList();
+    }
+
+    // 3. Official Instagram Account & Live Feed Section
+    if (igSection) {
+      const igCfg = settings.instagramConfig || {};
+      if (igCfg.enabled === false) {
+        igSection.style.display = "none";
+        return;
+      }
+      igSection.style.display = "block";
+
+      const targetProfile = parseInstagramTarget(igCfg.profileUrl || igCfg.handle || "arenium.official");
+      const handleText = `@${targetProfile.handle}`;
+      const profileHref = targetProfile.permalink;
+
+      const titleEl = document.getElementById("notice-ig-section-title");
+      const subEl = document.getElementById("notice-ig-section-subtitle");
+      const primaryLink = document.getElementById("notice-ig-profile-link");
+      const secondaryLink = document.getElementById("notice-ig-profile-link-secondary");
+      const footerLink = document.getElementById("notice-ig-footer-link");
+      const handleLabel = document.getElementById("notice-ig-handle-display");
+
+      if (titleEl) titleEl.textContent = igCfg.sectionTitle || "Official Instagram Feed";
+      if (subEl) subEl.textContent = igCfg.sectionSubtitle || `Latest posts, reels, and campus highlights directly from ${handleText}.`;
+      if (handleLabel) handleLabel.textContent = handleText;
+      if (primaryLink) {
+        primaryLink.href = profileHref;
+        primaryLink.textContent = `Open ${handleText} on Instagram ↗`;
+      }
+      if (secondaryLink) secondaryLink.href = profileHref;
+      if (footerLink) {
+        footerLink.href = profileHref;
+        footerLink.textContent = `instagram.com/${targetProfile.handle}`;
+      }
+
+      // Profile Account Summary & Recent Media Strip
+      const profileEmbedCard = document.getElementById("notice-ig-profile-embed-card");
+      const activePosts = Array.isArray(currentDb.instagramPosts) ? currentDb.instagramPosts : [];
+
+      if (profileEmbedCard) {
+        if (igCfg.showProfileEmbed === false) {
+          profileEmbedCard.style.display = "none";
+        } else {
+          profileEmbedCard.style.display = "block";
+          renderInstagramProfileStrip(activePosts, targetProfile, handleText, igCfg);
+        }
+      }
+
+      // Latest Posts & Reels Showcase Grid (Admin Controlled)
+      const postsWrapper = document.getElementById("notice-ig-posts-wrapper");
+      if (postsWrapper) {
+        if (igCfg.showPostsGrid === false) {
+          postsWrapper.style.display = "none";
+        } else {
+          renderInstagramShowcaseCards(activePosts, targetProfile, handleText);
+        }
+      }
+
+      // Optional External Live Feed JSON URL (e.g. Behold.so or custom feed endpoint)
+      const feedJsonUrl = sanitizeNoticeSafeUrl(igCfg.feedJsonUrl || "");
+      if (feedJsonUrl && /^https?:\/\//i.test(feedJsonUrl) && !window.__areniumIgJsonFetchedUrl) {
+        window.__areniumIgJsonFetchedUrl = feedJsonUrl;
+        fetch(feedJsonUrl, { cache: "no-store" })
+          .then(res => (res.ok ? res.json() : null))
+          .then(payload => {
+            const rawArr = Array.isArray(payload) ? payload : (payload && Array.isArray(payload.posts) ? payload.posts : (payload && Array.isArray(payload.data) ? payload.data : []));
+            if (!rawArr.length) return;
+            const mapped = rawArr.slice(0, 6).map((item, idx) => ({
+              id: item.id || `ig-live-${idx}`,
+              url: item.permalink || item.url || "",
+              type: (item.mediaType || item.media_type || "").toUpperCase() === "VIDEO" ? "reel" : "post",
+              title: item.title || (item.caption ? String(item.caption).split("\n")[0].slice(0, 72) : "ARENIUM'27 Instagram Update"),
+              date: item.timestamp ? String(item.timestamp).slice(0, 10) : (item.date || ""),
+              caption: item.caption || "",
+              thumbnailUrl: item.thumbnailUrl || item.mediaUrl || item.media_url || "",
+              active: true
+            })).filter(x => x.url);
+            if (mapped.length > 0) {
+              if (igCfg.showProfileEmbed !== false) renderInstagramProfileStrip(mapped, targetProfile, handleText, igCfg);
+              if (igCfg.showPostsGrid !== false) renderInstagramShowcaseCards(mapped, targetProfile, handleText);
+            }
+          })
+          .catch(() => {});
+      }
+    }
+  } catch (err) {
+    console.error("Error initializing notice page:", err);
+  }
+}
+window.initNoticePage = initNoticePage;
 
 // ==========================================================================
 // 13. WINNERS LEADERBOARD (WINNERS.HTML)
@@ -4361,7 +5543,7 @@ function initAdminPanel() {
         curEmail = sessionStorage.getItem("arenium_admin_user") || localStorage.getItem("arenium_admin_user") || "";
       } catch(e){}
       
-      let currentAdmin = adminUsersList.find(u => u.email.toLowerCase() === curEmail.toLowerCase());
+      let currentAdmin = adminUsersList.find(u => ((u && u.email) ? String(u.email) : "").toLowerCase() === curEmail.toLowerCase());
       if (!currentAdmin) {
         currentAdmin = {
           name: sessionStorage.getItem("arenium_admin_name") || "Fest Administrator",
@@ -4389,7 +5571,7 @@ function initAdminPanel() {
     const succ = document.getElementById("admin-auth-success");
 
     let matched = adminUsersList.find(u => 
-      u.email.toLowerCase() === cleanEmail && u.password === rawPass
+      ((u && u.email) ? String(u.email) : "").toLowerCase() === cleanEmail && u.password === rawPass
     );
 
     if (matched) {
@@ -4472,9 +5654,11 @@ function initAdminPanel() {
   renderAdminLeadership(db);
   renderAdminTeam(db);
   renderAdminAnnouncements(db);
+  renderAdminNotices(db);
   renderAdminWinners(db);
   renderAdminCertificates(db);
   renderAdminSponsors(db);
+  renderAdminPosters(db);
   renderAdminGallery(db);
   renderAdminSettings(db);
 
@@ -4553,6 +5737,7 @@ function renderAdminOverview(db) {
   const winCountEl = document.getElementById("stat-total-winners");
   const certCountEl = document.getElementById("stat-total-certs");
   const regCountEl = document.getElementById("stat-total-registrations");
+  const noticeCountEl = document.getElementById("stat-total-notices");
 
   if (evCountEl) evCountEl.textContent = db.events.length;
   if (coordCountEl) coordCountEl.textContent = db.coordinators.length;
@@ -4560,6 +5745,7 @@ function renderAdminOverview(db) {
   if (winCountEl) winCountEl.textContent = db.winners.length;
   if (certCountEl) certCountEl.textContent = (db.certificates || []).length;
   if (regCountEl) regCountEl.textContent = (db.registrations || []).length;
+  if (noticeCountEl) noticeCountEl.textContent = (db.notices || []).filter(n => n && n.published !== false).length;
 }
 
 function renderAdminEvents(db) {
@@ -6898,13 +8084,500 @@ function renderAdminAnnouncements(db) {
       latestDb.settings.announcement = bannerInput ? bannerInput.value.trim() : "";
       await persistAdminSectionUpdate(
         latestDb,
-        [typeof initMovingTicker === "function" ? initMovingTicker : null],
+        [
+          typeof initMovingTicker === "function" ? initMovingTicker : null,
+          typeof initNoticePage === "function" ? initNoticePage : null,
+          typeof renderAdminNotices === "function" ? renderAdminNotices : null
+        ],
         "Announcements & Ticker updated live and synced to Cloud Atlas!",
         "Announcements & Ticker updated locally."
       );
     };
   }
 }
+
+// ==========================================================================
+// 17.5. NOTICE BOARD & INSTAGRAM FEED ADMIN MANAGEMENT
+// ==========================================================================
+function renderAdminNotices(db) {
+  const currentDb = db || FestDB.getData();
+  const settings = currentDb.settings || {};
+  const igCfg = settings.instagramConfig || {};
+
+  // 1. Official Bulletin Headline Banner Controls
+  const bulletinInput = document.getElementById("admin-notice-bulletin-input");
+  const showBulletinChk = document.getElementById("admin-notice-show-bulletin");
+  const saveBulletinBtn = document.getElementById("admin-save-notice-bulletin-btn");
+
+  if (bulletinInput) bulletinInput.value = settings.announcement || "";
+  if (showBulletinChk) showBulletinChk.checked = settings.showBreakingNotice !== false;
+  if (saveBulletinBtn) {
+    saveBulletinBtn.onclick = async () => {
+      const latestDb = await FestDB.ensureFreshForEdit();
+      if (!latestDb.settings) latestDb.settings = {};
+      latestDb.settings.announcement = bulletinInput ? bulletinInput.value.trim() : "";
+      latestDb.settings.showBreakingNotice = showBulletinChk ? showBulletinChk.checked : true;
+      await persistAdminSectionUpdate(
+        latestDb,
+        [
+          renderAdminNotices,
+          renderAdminAnnouncements,
+          typeof initNoticePage === "function" ? initNoticePage : null
+        ],
+        "Official Bulletin Banner updated and synced to Cloud Atlas!",
+        "Official Bulletin Banner saved locally."
+      );
+    };
+  }
+
+  // 2. Render Official Notices List
+  const noticesListEl = document.getElementById("admin-notices-list");
+  const noticesCountEl = document.getElementById("admin-notices-count");
+  const notices = Array.isArray(currentDb.notices) ? currentDb.notices : [];
+  if (noticesCountEl) noticesCountEl.textContent = notices.length;
+
+  if (noticesListEl) {
+    if (notices.length === 0) {
+      noticesListEl.innerHTML = `<div style="text-align:center; padding:1.8rem; color:#64748B; background:#F8FAFC; border:1px dashed #CBD5E1; border-radius:12px;">No notices configured. Click <strong>+ ADD NOTICE / CIRCULAR</strong> above to publish your first announcement.</div>`;
+    } else {
+      const sorted = [...notices].sort((a, b) => {
+        if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+        return String(b.date || "").localeCompare(String(a.date || ""));
+      });
+      noticesListEl.innerHTML = sorted.map(n => {
+        const isPublished = n.published !== false;
+        const prio = String(n.priority || "normal").toLowerCase();
+        const prioBadge = prio === "urgent"
+          ? `<span style="background:#FEE2E2; color:#991B1B; border:1px solid #FCA5A5; padding:0.15rem 0.5rem; border-radius:9999px; font-size:0.7rem; font-weight:800;">URGENT</span>`
+          : (prio === "important" ? `<span style="background:#E0F2FE; color:#0369A1; border:1px solid #7DD3FC; padding:0.15rem 0.5rem; border-radius:9999px; font-size:0.7rem; font-weight:800;">IMPORTANT</span>` : "");
+        const statusBadge = isPublished
+          ? `<span style="background:#DCFCE7; color:#15803D; border:1px solid #86EFAC; padding:0.15rem 0.55rem; border-radius:9999px; font-size:0.7rem; font-weight:800;">PUBLISHED</span>`
+          : `<span style="background:#F1F5F9; color:#475569; border:1px solid #CBD5E1; padding:0.15rem 0.55rem; border-radius:9999px; font-size:0.7rem; font-weight:800;">DRAFT / HIDDEN</span>`;
+
+        return `
+          <div style="background:#FFFFFF; border:1.5px solid #E2E8F0; border-left:4px solid ${prio === "urgent" ? "#DC2626" : (isPublished ? "#0284C7" : "#94A3B8")}; border-radius:12px; padding:1rem 1.2rem; margin-bottom:0.85rem;">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:0.8rem; flex-wrap:wrap;">
+              <div style="flex:1; min-width:240px;">
+                <div style="display:flex; align-items:center; gap:0.45rem; flex-wrap:wrap; margin-bottom:0.35rem;">
+                  <span style="background:#F8FAFC; color:#0F172A; border:1px solid #CBD5E1; padding:0.15rem 0.55rem; border-radius:9999px; font-size:0.7rem; font-weight:800; text-transform:uppercase;">${escapeHtml(n.category || "Announcement")}</span>
+                  ${n.pinned ? `<span style="background:#FEF3C7; color:#92400E; border:1px solid #FCD34D; padding:0.15rem 0.5rem; border-radius:9999px; font-size:0.7rem; font-weight:800;">PINNED</span>` : ""}
+                  ${prioBadge}
+                  ${statusBadge}
+                  ${n.circularNo ? `<code style="font-size:0.74rem; color:#334155;">${escapeHtml(n.circularNo)}</code>` : ""}
+                  ${n.date ? `<span style="font-size:0.76rem; color:#64748B; font-weight:600;">${escapeHtml(formatNoticeFormalDate(n.date))}</span>` : ""}
+                </div>
+                <div style="font-weight:800; font-size:1rem; color:#0F172A; margin-bottom:0.25rem;">${escapeHtml(n.title || "Untitled Notice")}</div>
+                <div style="font-size:0.84rem; color:#475569; line-height:1.5;">${escapeHtml(n.summary || "")}</div>
+                ${(n.attachmentUrl || n.linkUrl) ? `
+                  <div style="margin-top:0.45rem; font-size:0.75rem; color:#0284C7; font-weight:700;">
+                    ${n.attachmentUrl ? `Attachment: ${escapeHtml(n.attachmentName || "Attached File")} ` : ""}
+                    ${n.linkUrl ? `· Link: ${escapeHtml(n.linkLabel || n.linkUrl)}` : ""}
+                  </div>
+                ` : ""}
+              </div>
+              <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+                <button type="button" class="btn btn-ghost" style="padding:0.3rem 0.65rem; font-size:0.74rem;" onclick="openAdminNoticeModal('${escapeHtml(n.id)}')">Edit</button>
+                <button type="button" class="btn btn-ghost" style="padding:0.3rem 0.65rem; font-size:0.74rem;" onclick="toggleAdminNoticePin('${escapeHtml(n.id)}')">${n.pinned ? "Unpin" : "Pin"}</button>
+                <button type="button" class="btn btn-ghost" style="padding:0.3rem 0.65rem; font-size:0.74rem; color:${isPublished ? "#B45309" : "#15803D"}; border-color:${isPublished ? "#FCD34D" : "#86EFAC"};" onclick="toggleAdminNoticePublish('${escapeHtml(n.id)}')">${isPublished ? "Hide" : "Publish"}</button>
+                <button type="button" class="btn btn-ghost" style="padding:0.3rem 0.65rem; font-size:0.74rem; color:#DC2626; border-color:#FECACA;" onclick="deleteAdminNotice('${escapeHtml(n.id)}')">Delete</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+  }
+
+  // 3. Instagram Configuration Controls
+  const igEnabledChk = document.getElementById("admin-ig-enabled");
+  const igShowProfileChk = document.getElementById("admin-ig-show-profile");
+  const igShowGridChk = document.getElementById("admin-ig-show-grid");
+  const igProfileUrlInp = document.getElementById("admin-ig-profile-url");
+  const igFeedJsonInp = document.getElementById("admin-ig-feed-json-url");
+  const igTitleInp = document.getElementById("admin-ig-section-title");
+  const igSubInp = document.getElementById("admin-ig-section-subtitle");
+  const saveIgBtn = document.getElementById("admin-save-ig-config-btn");
+
+  if (igEnabledChk) igEnabledChk.checked = igCfg.enabled !== false;
+  if (igShowProfileChk) igShowProfileChk.checked = igCfg.showProfileEmbed !== false;
+  if (igShowGridChk) igShowGridChk.checked = igCfg.showPostsGrid !== false;
+  if (igProfileUrlInp) igProfileUrlInp.value = igCfg.profileUrl || "https://www.instagram.com/arenium.official";
+  if (igFeedJsonInp) igFeedJsonInp.value = igCfg.feedJsonUrl || "";
+  if (igTitleInp) igTitleInp.value = igCfg.sectionTitle || "Official Instagram Feed";
+  if (igSubInp) igSubInp.value = igCfg.sectionSubtitle || "Latest posts, reels, and campus highlights directly from @arenium.official.";
+
+  if (saveIgBtn) {
+    saveIgBtn.onclick = async () => {
+      const latestDb = await FestDB.ensureFreshForEdit();
+      if (!latestDb.settings) latestDb.settings = {};
+      const parsedTarget = parseInstagramTarget(igProfileUrlInp ? igProfileUrlInp.value : "https://www.instagram.com/arenium.official");
+      latestDb.settings.instagramConfig = {
+        ...(latestDb.settings.instagramConfig || {}),
+        enabled: igEnabledChk ? igEnabledChk.checked : true,
+        showProfileEmbed: igShowProfileChk ? igShowProfileChk.checked : true,
+        showPostsGrid: igShowGridChk ? igShowGridChk.checked : true,
+        handle: parsedTarget.handle,
+        profileUrl: parsedTarget.permalink,
+        feedJsonUrl: igFeedJsonInp ? igFeedJsonInp.value.trim() : "",
+        sectionTitle: igTitleInp ? igTitleInp.value.trim() : "Official Instagram Feed",
+        sectionSubtitle: igSubInp ? igSubInp.value.trim() : ""
+      };
+      await persistAdminSectionUpdate(
+        latestDb,
+        [renderAdminNotices, typeof initNoticePage === "function" ? initNoticePage : null],
+        "Instagram configuration updated and synced to Cloud Atlas!",
+        "Instagram configuration saved locally."
+      );
+    };
+  }
+
+  // 4. Featured Instagram Posts / Reels List
+  const igPostsListEl = document.getElementById("admin-ig-posts-list");
+  const igPostsCountEl = document.getElementById("admin-ig-posts-count");
+  const igPosts = Array.isArray(currentDb.instagramPosts) ? currentDb.instagramPosts : [];
+  if (igPostsCountEl) igPostsCountEl.textContent = igPosts.length;
+
+  if (igPostsListEl) {
+    if (igPosts.length === 0) {
+      igPostsListEl.innerHTML = `<div style="text-align:center; padding:1.5rem; color:#64748B; background:#F8FAFC; border:1px dashed #CBD5E1; border-radius:12px;">No featured posts or reels added. Click <strong>+ ADD POST / REEL</strong> to pin specific Instagram links alongside the live profile feed.</div>`;
+    } else {
+      igPostsListEl.innerHTML = igPosts.map((p, idx) => {
+        const parsed = parseInstagramTarget(p.url || "");
+        const typeLabel = parsed.kind === "reel" ? "REEL" : (parsed.kind === "tv" ? "VIDEO" : "POST");
+        const isActive = p.active !== false;
+        return `
+          <div style="background:#FFFFFF; border:1.5px solid #E2E8F0; border-radius:10px; padding:0.9rem 1rem; margin-bottom:0.65rem; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem;">
+            <div style="flex:1; min-width:220px;">
+              <div style="display:flex; align-items:center; gap:0.45rem; flex-wrap:wrap; margin-bottom:0.2rem;">
+                <span style="background:#F8FAFC; color:#0F172A; border:1px solid #CBD5E1; padding:0.12rem 0.5rem; border-radius:9999px; font-size:0.68rem; font-weight:800;">${typeLabel}</span>
+                <span style="background:${isActive ? "#DCFCE7" : "#F1F5F9"}; color:${isActive ? "#15803D" : "#475569"}; border:1px solid ${isActive ? "#86EFAC" : "#CBD5E1"}; padding:0.12rem 0.5rem; border-radius:9999px; font-size:0.68rem; font-weight:800;">${isActive ? "VISIBLE" : "HIDDEN"}</span>
+                ${p.date ? `<span style="font-size:0.74rem; color:#64748B; font-weight:600;">${escapeHtml(formatNoticeFormalDate(p.date))}</span>` : ""}
+              </div>
+              <div style="font-weight:800; color:#0F172A; font-size:0.92rem;">${escapeHtml(p.title || "Instagram Update")}</div>
+              <div style="font-size:0.76rem; color:#0284C7; word-break:break-all;">${escapeHtml(p.url || "")}</div>
+            </div>
+            <div style="display:flex; gap:0.35rem; flex-wrap:wrap;">
+              ${idx > 0 ? `<button type="button" class="btn btn-ghost" style="padding:0.25rem 0.55rem; font-size:0.74rem;" onclick="moveAdminIgPost('${escapeHtml(p.id)}', -1)" title="Move Up">↑</button>` : ""}
+              ${idx < igPosts.length - 1 ? `<button type="button" class="btn btn-ghost" style="padding:0.25rem 0.55rem; font-size:0.74rem;" onclick="moveAdminIgPost('${escapeHtml(p.id)}', 1)" title="Move Down">↓</button>` : ""}
+              <button type="button" class="btn btn-ghost" style="padding:0.25rem 0.6rem; font-size:0.74rem;" onclick="openAdminIgPostModal('${escapeHtml(p.id)}')">Edit</button>
+              <button type="button" class="btn btn-ghost" style="padding:0.25rem 0.6rem; font-size:0.74rem;" onclick="toggleAdminIgPostActive('${escapeHtml(p.id)}')">${isActive ? "Hide" : "Show"}</button>
+              <button type="button" class="btn btn-ghost" style="padding:0.25rem 0.6rem; font-size:0.74rem; color:#DC2626; border-color:#FECACA;" onclick="deleteAdminIgPost('${escapeHtml(p.id)}')">Delete</button>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+  }
+}
+window.renderAdminNotices = renderAdminNotices;
+
+window.openAdminNoticeModal = function(id) {
+  const modal = document.getElementById("admin-notice-modal");
+  if (!modal) return;
+  const db = FestDB.getData();
+  const list = Array.isArray(db.notices) ? db.notices : [];
+  const item = id ? list.find(n => n && n.id === id) : null;
+
+  const heading = document.getElementById("admin-notice-modal-heading");
+  const todayStr = new Date().toISOString().slice(0, 10);
+
+  document.getElementById("notice-edit-id").value = item ? item.id : "";
+  document.getElementById("notice-edit-title").value = item ? (item.title || "") : "";
+  document.getElementById("notice-edit-category").value = item ? (item.category || "Announcement") : "Announcement";
+  document.getElementById("notice-edit-priority").value = item ? (item.priority || "normal") : "normal";
+  document.getElementById("notice-edit-date").value = item ? (item.date || todayStr) : todayStr;
+  document.getElementById("notice-edit-circular").value = item ? (item.circularNo || "") : "";
+  document.getElementById("notice-edit-issuedby").value = item ? (item.issuedBy || "ARENIUM'27 Organizing Secretariat") : "ARENIUM'27 Organizing Secretariat";
+  document.getElementById("notice-edit-summary").value = item ? (item.summary || "") : "";
+  document.getElementById("notice-edit-link-label").value = item ? (item.linkLabel || "") : "";
+  document.getElementById("notice-edit-link-url").value = item ? (item.linkUrl || "") : "";
+  document.getElementById("notice-edit-attachment-url").value = item ? (item.attachmentUrl || "") : "";
+  document.getElementById("notice-edit-attachment-name").value = item ? (item.attachmentName || "") : "";
+  document.getElementById("notice-edit-pinned").checked = item ? Boolean(item.pinned) : false;
+  document.getElementById("notice-edit-published").checked = item ? (item.published !== false) : true;
+
+  if (heading) {
+    heading.textContent = item ? "Edit Official Notice / Circular" : "Post Official Notice / Circular";
+  }
+  modal.style.display = "flex";
+};
+
+window.closeAdminNoticeModal = function() {
+  const modal = document.getElementById("admin-notice-modal");
+  if (modal) modal.style.display = "none";
+};
+
+window.handleAdminNoticeAttachmentUpload = function(file) {
+  if (!file) return;
+  const maxBytes = 3 * 1024 * 1024;
+  if (file.size > maxBytes) {
+    alert(`Selected attachment is ${(file.size / (1024 * 1024)).toFixed(2)} MB. Please upload a file under 3 MB or paste an external Google Drive / Cloud URL.`);
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = async (ev) => {
+    let resultUrl = ev.target.result;
+    if (file.type && file.type.startsWith("image/") && typeof compressDataUrlImage === "function") {
+      try {
+        resultUrl = await compressDataUrlImage(resultUrl, 1200, 1200, 0.85, 320000);
+      } catch (_) {}
+    }
+    const urlInput = document.getElementById("notice-edit-attachment-url");
+    const nameInput = document.getElementById("notice-edit-attachment-name");
+    if (urlInput) urlInput.value = resultUrl;
+    if (nameInput && !nameInput.value.trim()) nameInput.value = file.name;
+  };
+  reader.onerror = () => alert("Could not read selected file.");
+  reader.readAsDataURL(file);
+};
+
+window.clearAdminNoticeAttachment = function() {
+  const urlInput = document.getElementById("notice-edit-attachment-url");
+  const nameInput = document.getElementById("notice-edit-attachment-name");
+  if (urlInput) urlInput.value = "";
+  if (nameInput) nameInput.value = "";
+};
+
+window.saveAdminNoticeModal = async function() {
+  const submitBtn = document.getElementById("admin-notice-submit-btn");
+  const origText = submitBtn ? submitBtn.innerHTML : "SAVE & SYNC NOTICE";
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Saving...";
+  }
+
+  try {
+    const id = document.getElementById("notice-edit-id")?.value.trim();
+    const title = document.getElementById("notice-edit-title")?.value.trim();
+    const category = document.getElementById("notice-edit-category")?.value || "Announcement";
+    const priority = document.getElementById("notice-edit-priority")?.value || "normal";
+    const date = document.getElementById("notice-edit-date")?.value.trim() || new Date().toISOString().slice(0, 10);
+    const circularNo = document.getElementById("notice-edit-circular")?.value.trim() || "";
+    const issuedBy = document.getElementById("notice-edit-issuedby")?.value.trim() || "ARENIUM'27 Organizing Secretariat";
+    const summary = document.getElementById("notice-edit-summary")?.value.trim() || "";
+    const linkLabel = document.getElementById("notice-edit-link-label")?.value.trim() || "";
+    const linkUrl = document.getElementById("notice-edit-link-url")?.value.trim() || "";
+    const attachmentUrl = document.getElementById("notice-edit-attachment-url")?.value.trim() || "";
+    const attachmentName = document.getElementById("notice-edit-attachment-name")?.value.trim() || "";
+    const pinned = Boolean(document.getElementById("notice-edit-pinned")?.checked);
+    const published = Boolean(document.getElementById("notice-edit-published")?.checked);
+
+    if (!title || !summary) {
+      alert("Please enter both Notice Title and Notice Details.");
+      return;
+    }
+
+    const db = await FestDB.ensureFreshForEdit();
+    if (!Array.isArray(db.notices)) db.notices = [];
+
+    const noticePayload = {
+      id: id || `notice-${Date.now()}`,
+      title,
+      category,
+      priority,
+      date,
+      circularNo,
+      issuedBy,
+      summary,
+      linkLabel,
+      linkUrl,
+      attachmentUrl,
+      attachmentName,
+      pinned,
+      published,
+      updatedAt: new Date().toISOString()
+    };
+
+    const existingIdx = id ? db.notices.findIndex(n => n && n.id === id) : -1;
+    const candidateNotices = [...db.notices];
+    if (existingIdx >= 0) {
+      candidateNotices[existingIdx] = { ...candidateNotices[existingIdx], ...noticePayload };
+    } else {
+      noticePayload.createdAt = new Date().toISOString();
+      candidateNotices.unshift(noticePayload);
+    }
+
+    if (attachmentUrl && attachmentUrl.startsWith("data:")) {
+      const budgetCheck = await FestDB.ensureCloudBudget({ ...db, notices: candidateNotices }, `saving notice "${title}"`);
+      if (!budgetCheck.ok) {
+        alert(budgetCheck.error);
+        return;
+      }
+      if (budgetCheck.optimizedCount > 0 && budgetCheck.optimizedState) {
+        Object.assign(db, budgetCheck.optimizedState);
+      }
+    }
+
+    db.notices = candidateNotices;
+    closeAdminNoticeModal();
+    await persistAdminSectionUpdate(
+      db,
+      [renderAdminNotices, typeof initNoticePage === "function" ? initNoticePage : null],
+      `Notice "${title}" saved and synced to Cloud Atlas!`,
+      `Notice "${title}" saved locally.`
+    );
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.innerHTML = origText;
+    }
+  }
+};
+
+window.toggleAdminNoticePin = async function(id) {
+  const db = await FestDB.ensureFreshForEdit();
+  const target = (db.notices || []).find(n => n && n.id === id);
+  if (!target) return;
+  target.pinned = !target.pinned;
+  await persistAdminSectionUpdate(
+    db,
+    [renderAdminNotices, typeof initNoticePage === "function" ? initNoticePage : null],
+    null,
+    "Notice pin status updated locally."
+  );
+};
+
+window.toggleAdminNoticePublish = async function(id) {
+  const db = await FestDB.ensureFreshForEdit();
+  const target = (db.notices || []).find(n => n && n.id === id);
+  if (!target) return;
+  target.published = (target.published === false);
+  await persistAdminSectionUpdate(
+    db,
+    [renderAdminNotices, typeof initNoticePage === "function" ? initNoticePage : null],
+    `Notice "${target.title}" is now ${target.published ? "PUBLISHED" : "HIDDEN"} and synced to Cloud Atlas.`,
+    "Notice visibility updated locally."
+  );
+};
+
+window.deleteAdminNotice = async function(id) {
+  const currentDb = FestDB.getData();
+  const target = (currentDb.notices || []).find(n => n && n.id === id);
+  if (!confirm(`Delete official notice "${target ? target.title : id}"?`)) return;
+  const db = await FestDB.ensureFreshForEdit();
+  db.notices = (db.notices || []).filter(n => n && n.id !== id);
+  await persistAdminSectionUpdate(
+    db,
+    [renderAdminNotices, typeof initNoticePage === "function" ? initNoticePage : null],
+    "Notice deleted and synced to Cloud Atlas!",
+    "Notice deleted locally."
+  );
+};
+
+window.openAdminIgPostModal = function(id) {
+  const modal = document.getElementById("admin-ig-post-modal");
+  if (!modal) return;
+  const db = FestDB.getData();
+  const list = Array.isArray(db.instagramPosts) ? db.instagramPosts : [];
+  const item = id ? list.find(p => p && p.id === id) : null;
+  const todayStr = new Date().toISOString().slice(0, 10);
+
+  document.getElementById("ig-edit-id").value = item ? item.id : "";
+  document.getElementById("ig-edit-url").value = item ? (item.url || "") : "";
+  document.getElementById("ig-edit-title").value = item ? (item.title || "") : "";
+  document.getElementById("ig-edit-date").value = item ? (item.date || todayStr) : todayStr;
+  document.getElementById("ig-edit-caption").value = item ? (item.caption || "") : "";
+  document.getElementById("ig-edit-active").checked = item ? (item.active !== false) : true;
+
+  const heading = document.getElementById("admin-ig-modal-heading");
+  if (heading) heading.textContent = item ? "Edit Instagram Post / Reel" : "Add Instagram Post or Reel";
+  modal.style.display = "flex";
+};
+
+window.closeAdminIgPostModal = function() {
+  const modal = document.getElementById("admin-ig-post-modal");
+  if (modal) modal.style.display = "none";
+};
+
+window.saveAdminIgPostModal = async function() {
+  const id = document.getElementById("ig-edit-id")?.value.trim();
+  const rawUrl = document.getElementById("ig-edit-url")?.value.trim() || "";
+  const title = document.getElementById("ig-edit-title")?.value.trim() || "";
+  const date = document.getElementById("ig-edit-date")?.value.trim() || "";
+  const caption = document.getElementById("ig-edit-caption")?.value.trim() || "";
+  const active = Boolean(document.getElementById("ig-edit-active")?.checked);
+
+  const parsed = parseInstagramTarget(rawUrl);
+  if (!parsed.isPost) {
+    alert("Please enter a valid Instagram Post or Reel URL (for example: https://www.instagram.com/reel/... or https://www.instagram.com/p/...).");
+    return;
+  }
+  if (!title) {
+    alert("Please provide a display heading for this Instagram item.");
+    return;
+  }
+
+  const db = await FestDB.ensureFreshForEdit();
+  if (!Array.isArray(db.instagramPosts)) db.instagramPosts = [];
+
+  const payload = {
+    id: id || `ig-${Date.now()}`,
+    url: parsed.permalink,
+    type: parsed.kind === "reel" ? "reel" : "post",
+    title,
+    date,
+    caption,
+    active
+  };
+
+  const idx = id ? db.instagramPosts.findIndex(p => p && p.id === id) : -1;
+  if (idx >= 0) {
+    db.instagramPosts[idx] = { ...db.instagramPosts[idx], ...payload };
+  } else {
+    db.instagramPosts.unshift(payload);
+  }
+
+  closeAdminIgPostModal();
+  await persistAdminSectionUpdate(
+    db,
+    [renderAdminNotices, typeof initNoticePage === "function" ? initNoticePage : null],
+    `Instagram ${payload.type.toUpperCase()} "${title}" saved and synced to Cloud Atlas!`,
+    `Instagram ${payload.type.toUpperCase()} saved locally.`
+  );
+};
+
+window.toggleAdminIgPostActive = async function(id) {
+  const db = await FestDB.ensureFreshForEdit();
+  const target = (db.instagramPosts || []).find(p => p && p.id === id);
+  if (!target) return;
+  target.active = (target.active === false);
+  await persistAdminSectionUpdate(
+    db,
+    [renderAdminNotices, typeof initNoticePage === "function" ? initNoticePage : null],
+    null,
+    "Instagram post visibility updated locally."
+  );
+};
+
+window.moveAdminIgPost = async function(id, delta) {
+  const db = await FestDB.ensureFreshForEdit();
+  if (!Array.isArray(db.instagramPosts)) return;
+  const idx = db.instagramPosts.findIndex(p => p && p.id === id);
+  const nextIdx = idx + delta;
+  if (idx < 0 || nextIdx < 0 || nextIdx >= db.instagramPosts.length) return;
+  const [moved] = db.instagramPosts.splice(idx, 1);
+  db.instagramPosts.splice(nextIdx, 0, moved);
+  await persistAdminSectionUpdate(
+    db,
+    [renderAdminNotices, typeof initNoticePage === "function" ? initNoticePage : null],
+    null,
+    "Instagram post order updated locally."
+  );
+};
+
+window.deleteAdminIgPost = async function(id) {
+  const currentDb = FestDB.getData();
+  const target = (currentDb.instagramPosts || []).find(p => p && p.id === id);
+  if (!confirm(`Remove Instagram post "${target ? target.title : id}"?`)) return;
+  const db = await FestDB.ensureFreshForEdit();
+  db.instagramPosts = (db.instagramPosts || []).filter(p => p && p.id !== id);
+  await persistAdminSectionUpdate(
+    db,
+    [renderAdminNotices, typeof initNoticePage === "function" ? initNoticePage : null],
+    "Instagram post removed and synced to Cloud Atlas!",
+    "Instagram post removed locally."
+  );
+};
 
 function renderAdminWinners(db) {
   const publishToggle = document.getElementById("admin-publish-results-toggle");
@@ -7342,6 +9015,216 @@ window.deleteAdminSponsor = async function(idx) {
     [renderAdminSponsors, typeof initSponsorsPage === "function" ? initSponsorsPage : null],
     "Sponsor removed and synced to Cloud Atlas!",
     "Sponsor removed locally."
+  );
+};
+
+function renderAdminPosters(db) {
+  const container = document.getElementById("admin-posters-list");
+  if (!container) return;
+  container.innerHTML = "";
+
+  const rawPosters = (db && db.settings && Array.isArray(db.settings.festivalPosters))
+    ? db.settings.festivalPosters
+    : [];
+
+  if (!rawPosters.length) {
+    container.innerHTML = `
+      <div style="padding: 1.1rem; border: 1.5px dashed #CBD5E1; border-radius: 10px; background: #F8FAFC; color: #475569; font-size: 0.85rem;">
+        No homepage posters configured. Click <strong>+ ADD / UPLOAD POSTER</strong> to add up to 3 or more official festival posters.
+      </div>
+    `;
+    return;
+  }
+
+  rawPosters.forEach((p, idx) => {
+    const isActive = p.active !== false;
+    const isFirst = idx === 0;
+    const isLast = idx === rawPosters.length - 1;
+    const div = document.createElement("div");
+    div.className = "cyber-card";
+    div.style.padding = "0.85rem 1rem";
+    div.style.marginBottom = "0.75rem";
+    div.innerHTML = `
+      <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.85rem; flex-wrap: wrap;">
+        <div style="display: flex; align-items: center; gap: 0.85rem; min-width: 220px; flex: 1;">
+          <img src="${escapeHtml(resolveAssetPath(p.src, "images/arenium27-poster.jpg"))}" alt="${escapeHtml(p.title || "Poster")}" style="width: 48px; height: 66px; object-fit: cover; border-radius: 6px; border: 1.5px solid #000000; background: #0B1224;" onerror="this.onerror=null; this.src='images/arenium27-poster.jpg';">
+          <div>
+            <div style="display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap; margin-bottom: 0.2rem;">
+              <span style="font-size: 0.7rem; font-weight: 800; color: #0F172A; background: #F1F5F9; border: 1px solid #CBD5E1; padding: 0.12rem 0.45rem; border-radius: 9999px;">POSTER #${idx + 1}</span>
+              <span style="font-size: 0.7rem; font-weight: 800; color: ${isActive ? "#15803D" : "#B91C1C"}; background: ${isActive ? "#DCFCE7" : "#FEE2E2"}; border: 1px solid ${isActive ? "#86EFAC" : "#FECACA"}; padding: 0.12rem 0.45rem; border-radius: 9999px;">${isActive ? "VISIBLE" : "HIDDEN"}</span>
+            </div>
+            <strong style="color: #0F172A; display: block; font-size: 0.92rem;">${escapeHtml(p.title || ("Festival Poster " + (idx + 1)))}</strong>
+            <div style="font-size: 0.74rem; color: #64748B; max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(String(p.src || "").startsWith("data:") ? "Uploaded High-Res Image" : (p.src || ""))}</div>
+          </div>
+        </div>
+        <div style="display: flex; gap: 0.4rem; flex-wrap: wrap; align-items: center;">
+          <button type="button" class="btn btn-ghost" style="padding: 0.28rem 0.55rem; font-size: 0.75rem;" ${isFirst ? "disabled" : ""} onclick="moveAdminPoster(${idx}, -1)" title="Move earlier">↑</button>
+          <button type="button" class="btn btn-ghost" style="padding: 0.28rem 0.55rem; font-size: 0.75rem;" ${isLast ? "disabled" : ""} onclick="moveAdminPoster(${idx}, 1)" title="Move later">↓</button>
+          <button type="button" class="btn btn-ghost" style="padding: 0.28rem 0.65rem; font-size: 0.75rem;" onclick="openAdminPosterModal(${idx})">Edit</button>
+          <button type="button" class="btn btn-ghost" style="padding: 0.28rem 0.65rem; font-size: 0.75rem;" onclick="toggleAdminPosterActive(${idx})">${isActive ? "Hide" : "Show"}</button>
+          <button type="button" class="btn btn-ghost" style="padding: 0.28rem 0.65rem; font-size: 0.75rem; color: #B91C1C; border-color: #FECACA;" onclick="deleteAdminPoster(${idx})">Remove</button>
+        </div>
+      </div>
+    `;
+    container.appendChild(div);
+  });
+}
+window.renderAdminPosters = renderAdminPosters;
+
+window.openAdminPosterModal = function(idx) {
+  const modal = document.getElementById("admin-poster-modal");
+  const idxEl = document.getElementById("poster-edit-index");
+  const headingEl = document.getElementById("admin-poster-modal-heading");
+  const titleEl = document.getElementById("poster-edit-title");
+  const srcEl = document.getElementById("poster-edit-src");
+  const activeEl = document.getElementById("poster-edit-active");
+  if (!modal) return;
+
+  const db = FestDB.getData();
+  const list = (db.settings && Array.isArray(db.settings.festivalPosters)) ? db.settings.festivalPosters : [];
+  const hasIdx = typeof idx === "number" && idx >= 0 && list[idx];
+  const existing = hasIdx ? list[idx] : null;
+
+  if (idxEl) idxEl.value = hasIdx ? String(idx) : "";
+  if (headingEl) headingEl.textContent = existing ? `Edit Homepage Poster #${idx + 1}` : "Add Official Homepage Poster";
+  if (titleEl) titleEl.value = existing ? (existing.title || "") : `ARENIUM'27 Official Poster ${list.length + 1}`;
+  if (srcEl) srcEl.value = existing ? (existing.src || "") : "";
+  if (activeEl) activeEl.checked = existing ? (existing.active !== false) : true;
+  if (typeof window.updateAdminHomepagePosterPreview === "function") {
+    window.updateAdminHomepagePosterPreview(existing ? (existing.src || "") : "");
+  }
+  modal.style.display = "flex";
+};
+
+window.closeAdminPosterModal = function() {
+  const modal = document.getElementById("admin-poster-modal");
+  if (modal) modal.style.display = "none";
+};
+
+window.updateAdminHomepagePosterPreview = function(url) {
+  const wrap = document.getElementById("poster-edit-preview-wrap");
+  const img = document.getElementById("poster-edit-preview");
+  if (!wrap || !img) return;
+  if (url && url.trim()) {
+    img.src = resolveAssetPath(url.trim(), "images/arenium27-poster.jpg");
+    wrap.style.display = "flex";
+  } else {
+    wrap.style.display = "none";
+  }
+};
+
+window.handleAdminHomepagePosterUpload = function(file) {
+  return processAdminImageUpload(file, {
+    inputId: "poster-edit-src",
+    previewFn: (url) => window.updateAdminHomepagePosterPreview(url),
+    maxWidth: 1200,
+    maxHeight: 1600,
+    quality: 0.88,
+    maxChars: 450000,
+    label: "official festival poster"
+  });
+};
+
+window.saveAdminPosterModal = async function() {
+  const idxVal = document.getElementById("poster-edit-index")?.value;
+  const title = (document.getElementById("poster-edit-title")?.value || "").trim();
+  const src = (document.getElementById("poster-edit-src")?.value || "").trim();
+  const active = Boolean(document.getElementById("poster-edit-active")?.checked);
+
+  if (!src) {
+    alert("Please upload a poster image or paste an image URL / path (e.g. images/poster-2.jpg).");
+    return;
+  }
+
+  const submitBtn = document.getElementById("admin-poster-submit-btn");
+  const origLabel = submitBtn ? submitBtn.textContent : "";
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = "SAVING...";
+  }
+
+  try {
+    const db = await FestDB.ensureFreshForEdit();
+    if (!db.settings) db.settings = {};
+    if (!Array.isArray(db.settings.festivalPosters)) db.settings.festivalPosters = [];
+
+    const idx = idxVal !== "" ? parseInt(idxVal, 10) : -1;
+    const item = {
+      id: (idx >= 0 && db.settings.festivalPosters[idx] && db.settings.festivalPosters[idx].id) || ("poster-" + Date.now()),
+      title: title || `ARENIUM'27 Official Poster ${db.settings.festivalPosters.length + 1}`,
+      src,
+      active
+    };
+
+    if (idx >= 0 && db.settings.festivalPosters[idx]) {
+      db.settings.festivalPosters[idx] = item;
+    } else {
+      db.settings.festivalPosters.push(item);
+    }
+
+    await persistAdminSectionUpdate(
+      db,
+      [renderAdminPosters, typeof initPosterShowcase === "function" ? initPosterShowcase : null],
+      "Homepage poster saved and synced to Cloud Atlas!",
+      "Homepage poster saved locally."
+    );
+    closeAdminPosterModal();
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = origLabel || "SAVE & SYNC POSTER";
+    }
+  }
+};
+
+window.toggleAdminPosterActive = async function(idx) {
+  const db = await FestDB.ensureFreshForEdit();
+  const list = (db.settings && db.settings.festivalPosters) || [];
+  if (!list[idx]) return;
+  list[idx].active = !(list[idx].active !== false);
+  await persistAdminSectionUpdate(
+    db,
+    [renderAdminPosters, typeof initPosterShowcase === "function" ? initPosterShowcase : null],
+    "Poster visibility updated and synced to Cloud Atlas!",
+    "Poster visibility updated locally."
+  );
+};
+
+window.moveAdminPoster = async function(idx, delta) {
+  const db = await FestDB.ensureFreshForEdit();
+  const list = (db.settings && db.settings.festivalPosters) || [];
+  const nextIdx = idx + delta;
+  if (!list[idx] || !list[nextIdx]) return;
+  const tmp = list[idx];
+  list[idx] = list[nextIdx];
+  list[nextIdx] = tmp;
+  await persistAdminSectionUpdate(
+    db,
+    [renderAdminPosters, typeof initPosterShowcase === "function" ? initPosterShowcase : null],
+    "Poster display order updated and synced to Cloud Atlas!",
+    "Poster order updated locally."
+  );
+};
+
+window.deleteAdminPoster = async function(idx) {
+  const currentDb = FestDB.getData();
+  const listCurrent = (currentDb.settings && currentDb.settings.festivalPosters) || [];
+  const target = listCurrent[idx];
+  if (!target) return;
+  if (listCurrent.length <= 1) {
+    alert("At least 1 official festival poster must remain on the homepage.");
+    return;
+  }
+  if (!confirm(`Remove "${target.title || "Poster #" + (idx + 1)}" from the homepage carousel?`)) return;
+
+  const db = await FestDB.ensureFreshForEdit();
+  if (!db.settings || !Array.isArray(db.settings.festivalPosters) || !db.settings.festivalPosters[idx]) return;
+  db.settings.festivalPosters.splice(idx, 1);
+  await persistAdminSectionUpdate(
+    db,
+    [renderAdminPosters, typeof initPosterShowcase === "function" ? initPosterShowcase : null],
+    "Homepage poster removed and synced to Cloud Atlas!",
+    "Homepage poster removed locally."
   );
 };
 

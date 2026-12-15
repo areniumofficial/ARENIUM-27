@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Roboto+Slab:wght@100..900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css?v=2027_SCANNER_V71">
+  <link rel="stylesheet" href="css/style.css?v=2027_HOME_V84">
 
     <style>
     /* ========================================================================
@@ -369,7 +369,8 @@
       border-color: #E2E8F0 !important;
     }
 
-    body#admin-app .admin-nav-btn.active {
+    body#admin-app .admin-nav-btn.active,
+    body#admin-app .admin-nav-btn.active:hover {
       background: #E0F2FE !important;
       color: #0369A1 !important;
       border-color: #BAE6FD !important;
@@ -794,6 +795,16 @@
       font-weight: 600 !important;
     }
 
+    body#admin-app code {
+      background: #F1F5F9 !important;
+      color: #0F172A !important;
+      -webkit-text-fill-color: #0F172A !important;
+      border: 1px solid #CBD5E1 !important;
+      padding: 0.1rem 0.35rem !important;
+      border-radius: 4px !important;
+      font-weight: 700 !important;
+    }
+
   
     /* Gate QR Scanner Tab Authoritative Black Styling */
     body#admin-app #tab-scanner .cyber-card,
@@ -1012,9 +1023,12 @@
             if (typeof renderAdminCertificates === "function") renderAdminCertificates(db);
           } else if (targetTabId === "tab-announcements") {
             if (typeof renderAdminAnnouncements === "function") renderAdminAnnouncements(db);
+          } else if (targetTabId === "tab-notices") {
+            if (typeof renderAdminNotices === "function") renderAdminNotices(db);
           } else if (targetTabId === "tab-sponsors") {
             if (typeof renderAdminSponsors === "function") renderAdminSponsors(db);
           } else if (targetTabId === "tab-gallery") {
+            if (typeof renderAdminPosters === "function") renderAdminPosters(db);
             if (typeof renderAdminGallery === "function") renderAdminGallery(db);
           } else if (targetTabId === "tab-settings") {
             if (typeof renderAdminSettings === "function") renderAdminSettings(db);
@@ -1201,7 +1215,7 @@
         <div style="display: flex; align-items: center; gap: 1rem;">
           <!-- Brand Logo & Wordmark -->
       <a href="index.html" class="brand-link" aria-label="Presidency University Home">
-        <img src="images/presidency-university-logo-dark.png?v=2027" alt="Presidency University" class="header-pu-logo" width="145" height="29">
+        <img src="images/presidency-university-logo-light.png?v=2027" alt="Presidency University" class="header-pu-logo" width="145" height="29">
       </a>
           <span style="background: var(--theme-secondary); color: #fff; font-family: var(--font-display); font-size: 0.65rem; font-weight: 900; padding: 0.2rem 0.6rem; border-radius: 4px; letter-spacing: 0.1em;">
             SUPERADMIN CONSOLE
@@ -1280,11 +1294,14 @@
       <button type="button" class="admin-nav-btn" data-tab="tab-announcements" onclick="switchAdminTab('tab-announcements')">
          ₹1.5L Ticker &amp; Alerts
       </button>
+      <button type="button" class="admin-nav-btn" data-tab="tab-notices" onclick="switchAdminTab('tab-notices')" style="color: #0284C7; font-weight: 800;">
+         Notice Board &amp; Instagram
+      </button>
       <button type="button" class="admin-nav-btn" data-tab="tab-sponsors" onclick="switchAdminTab('tab-sponsors')">
          Sponsors &amp; Partners
       </button>
       <button type="button" class="admin-nav-btn" data-tab="tab-gallery" onclick="switchAdminTab('tab-gallery')">
-         Gallery Photos
+         Gallery &amp; Homepage Posters
       </button>
       <button type="button" class="admin-nav-btn" data-tab="tab-settings" onclick="switchAdminTab('tab-settings')">
          Core &amp; Payment Gateway Config
@@ -1357,6 +1374,10 @@
             <div class="admin-stat-num" id="stat-total-registrations">4</div>
             <div class="admin-stat-label">Total Registrations</div>
           </div>
+          <div class="admin-stat-card">
+            <div class="admin-stat-num" id="stat-total-notices">4</div>
+            <div class="admin-stat-label">Published Notices</div>
+          </div>
         </div>
 
         <div class="cyber-card" style="padding: 1.5rem; margin-top: 1.5rem;">
@@ -1364,6 +1385,9 @@
              QUICK ADMIN SHORTCUTS
           </h3>
           <div style="display: flex; gap: 0.8rem; flex-wrap: wrap;">
+            <button type="button" class="btn btn-secondary" onclick="switchAdminTab('tab-notices'); openAdminNoticeModal();" style="background: rgba(2, 132, 199, 0.14); border: 1.5px solid #0284C7; color: #0284C7; font-weight: 800; display: inline-flex; align-items: center; gap: 0.4rem;">
+               + Post Official Notice
+            </button>
             <button type="button" class="btn btn-secondary" onclick="openAdminRegistrationManualSection()" style="background: rgba(2, 132, 199, 0.14); border: 1.5px solid #0284C7; color: #0284C7; font-weight: 800; display: inline-flex; align-items: center; gap: 0.4rem;">
                Add / Manage Registration Manual (PDF)
             </button>
@@ -1374,6 +1398,7 @@
             <button class="btn btn-ghost" onclick="addNewAdminScheduleItem()"> Add Schedule Milestone</button>
             <button class="btn btn-ghost" onclick="addNewAdminSponsor()"> Add Sponsor</button>
             <button class="btn btn-ghost" onclick="addNewAdminGalleryPhoto()"> Add Gallery Photo</button>
+            <a href="notice.html" target="_blank" class="btn btn-ghost"> Preview Notice Board</a>
             <a href="winners.html" target="_blank" class="btn btn-ghost"> Preview Winners Page</a>
             <a href="certificate.html" target="_blank" class="btn btn-ghost"> Open Certificate Portal</a>
           </div>
@@ -2275,6 +2300,144 @@
       </div>
 
       <!-- --------------------------------------------------------------------
+           TAB 6.5: NOTICE BOARD & OFFICIAL INSTAGRAM FEED
+           -------------------------------------------------------------------- -->
+      <div id="tab-notices" class="admin-tab-pane" style="display: none;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; flex-wrap: wrap; gap: 1rem;">
+          <div>
+            <span class="section-tag">OFFICIAL COMMUNICATIONS</span>
+            <h2 style="font-family: var(--font-display); font-size: 1.6rem; color: #000000 !important; font-weight: 800; -webkit-text-fill-color: #000000 !important;">NOTICE BOARD &amp; INSTAGRAM MANAGEMENT</h2>
+            <p style="color: #000000 !important; -webkit-text-fill-color: #000000 !important; font-size: 0.88rem; font-weight: 600;">
+              Publish, edit, pin, attach circulars, or unpublish official notices, news, and announcements on <code>notice.html</code>, and configure the @arenium.official Instagram feed.
+            </p>
+          </div>
+          <div style="display: flex; gap: 0.65rem; flex-wrap: wrap;">
+            <a href="notice.html" target="_blank" rel="noopener noreferrer" class="btn btn-ghost" style="padding: 0.55rem 1rem; font-size: 0.82rem;">
+              Preview notice.html ↗
+            </a>
+            <button type="button" class="btn btn-primary" onclick="openAdminNoticeModal()">
+              + POST OFFICIAL NOTICE
+            </button>
+          </div>
+        </div>
+
+        <!-- 1. Official Bulletin Headline Banner -->
+        <div class="cyber-card" style="padding: 1.4rem; margin-bottom: 1.5rem; border-left: 5px solid #0284C7;">
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 0.85rem;">
+            <div>
+              <h3 style="margin: 0; font-family: var(--font-display); font-size: 1.15rem; color: #0F172A !important;">OFFICIAL BULLETIN HEADLINE BANNER</h3>
+              <p style="margin: 0.2rem 0 0; font-size: 0.8rem; color: #475569 !important;">Displayed prominently at the top of <code>notice.html</code> above all circulars.</p>
+            </div>
+            <label style="display: inline-flex; align-items: center; gap: 0.5rem; font-size: 0.84rem; font-weight: 700; color: #0F172A; cursor: pointer;">
+              <input type="checkbox" id="admin-notice-show-bulletin" checked style="width: 17px; height: 17px;">
+              Show Bulletin Banner on Notice Page
+            </label>
+          </div>
+          <div style="display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center;">
+            <input type="text" id="admin-notice-bulletin-input" class="admin-input" placeholder="Enter headline announcement shown at the top of Notice Board..." style="flex: 1; min-width: 260px;">
+            <button type="button" id="admin-save-notice-bulletin-btn" class="btn btn-primary" style="white-space: nowrap;">
+              SAVE BULLETIN LIVE
+            </button>
+          </div>
+        </div>
+
+        <!-- 2. Official Notices / News / Circulars List -->
+        <div class="cyber-card" style="padding: 1.4rem; margin-bottom: 1.5rem;">
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 1rem;">
+            <div>
+              <h3 style="margin: 0; font-family: var(--font-display); font-size: 1.15rem; color: #0F172A !important;">
+                PUBLISHED &amp; DRAFT NOTICES (<span id="admin-notices-count">0</span>)
+              </h3>
+              <p style="margin: 0.2rem 0 0; font-size: 0.8rem; color: #475569 !important;">Pinned notices appear first, followed by newest date.</p>
+            </div>
+            <button type="button" class="btn btn-primary" onclick="openAdminNoticeModal()" style="padding: 0.45rem 1rem; font-size: 0.8rem;">
+              + ADD NOTICE / CIRCULAR
+            </button>
+          </div>
+
+          <div id="admin-notices-list">
+            <!-- Rendered via renderAdminNotices() -->
+          </div>
+        </div>
+
+        <!-- 3. Official Instagram Integration Config & Curated Reels/Posts -->
+        <div class="cyber-card" style="padding: 1.4rem;">
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 1rem;">
+            <div>
+              <span class="section-tag" style="margin-bottom: 0.3rem;">SOCIAL MEDIA SYNC</span>
+              <h3 style="margin: 0; font-family: var(--font-display); font-size: 1.2rem; color: #0F172A !important;">INSTAGRAM ACCOUNT &amp; REELS / POSTS FEED</h3>
+              <p style="margin: 0.2rem 0 0; font-size: 0.8rem; color: #475569 !important;">
+                Link <code>https://www.instagram.com/arenium.official</code> and manage live profile embed + featured posts/reels on <code>notice.html</code>.
+              </p>
+            </div>
+            <a href="https://www.instagram.com/arenium.official" target="_blank" rel="noopener noreferrer" class="btn btn-ghost" style="padding: 0.45rem 0.9rem; font-size: 0.78rem;">
+              Open @arenium.official ↗
+            </a>
+          </div>
+
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0.9rem; margin-bottom: 1rem; background: #F8FAFC; border: 1px solid #E2E8F0; padding: 1rem; border-radius: 12px;">
+            <label style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.84rem; font-weight: 700; color: #0F172A; cursor: pointer;">
+              <input type="checkbox" id="admin-ig-enabled" checked style="width: 17px; height: 17px;">
+              Show Instagram Section on Notice Page
+            </label>
+            <label style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.84rem; font-weight: 700; color: #0F172A; cursor: pointer;">
+              <input type="checkbox" id="admin-ig-show-profile" checked style="width: 17px; height: 17px;">
+              Show Live Official Profile Feed Embed
+            </label>
+            <label style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.84rem; font-weight: 700; color: #0F172A; cursor: pointer;">
+              <input type="checkbox" id="admin-ig-show-grid" checked style="width: 17px; height: 17px;">
+              Show Featured Posts &amp; Reels Grid
+            </label>
+          </div>
+
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.9rem; margin-bottom: 0.9rem;">
+            <div class="admin-form-group" style="margin-bottom: 0;">
+              <label class="admin-label" for="admin-ig-profile-url">INSTAGRAM ACCOUNT URL</label>
+              <input type="url" id="admin-ig-profile-url" class="admin-input" placeholder="https://www.instagram.com/arenium.official">
+            </div>
+            <div class="admin-form-group" style="margin-bottom: 0;">
+              <label class="admin-label" for="admin-ig-section-title">SECTION HEADING</label>
+              <input type="text" id="admin-ig-section-title" class="admin-input" placeholder="Official Instagram Feed">
+            </div>
+          </div>
+
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.9rem; margin-bottom: 0.9rem;">
+            <div class="admin-form-group" style="margin-bottom: 0;">
+              <label class="admin-label" for="admin-ig-section-subtitle">SECTION SUBTITLE</label>
+              <input type="text" id="admin-ig-section-subtitle" class="admin-input" placeholder="Latest posts, reels, and campus highlights directly from @arenium.official.">
+            </div>
+            <div class="admin-form-group" style="margin-bottom: 0;">
+              <label class="admin-label" for="admin-ig-feed-json-url">LIVE FEED JSON URL (OPTIONAL AUTO-SYNC)</label>
+              <input type="url" id="admin-ig-feed-json-url" class="admin-input" placeholder="Optional Behold / JSON feed URL">
+            </div>
+          </div>
+
+          <button type="button" id="admin-save-ig-config-btn" class="btn btn-primary" style="margin-bottom: 1.5rem;">
+            SAVE INSTAGRAM SETTINGS
+          </button>
+
+          <div style="border-top: 1.5px solid #E2E8F0; padding-top: 1.2rem;">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 1rem;">
+              <div>
+                <h4 style="margin: 0; font-family: var(--font-display); font-size: 1.05rem; color: #0F172A !important;">
+                  FEATURED REELS &amp; POSTS (<span id="admin-ig-posts-count">0</span>)
+                </h4>
+                <p style="margin: 0.2rem 0 0; font-size: 0.78rem; color: #475569 !important;">
+                  Paste any Instagram Reel or Post link (e.g. <code>https://www.instagram.com/reel/...</code> or <code>/p/...</code>) to embed it directly on the Notice Board.
+                </p>
+              </div>
+              <button type="button" class="btn btn-secondary" onclick="openAdminIgPostModal()" style="background: #0284C7; border-color: #0284C7; color: #FFFFFF; font-weight: 800; padding: 0.45rem 1rem; font-size: 0.8rem;">
+                + ADD POST / REEL
+              </button>
+            </div>
+            <div id="admin-ig-posts-list">
+              <!-- Rendered via renderAdminNotices() -->
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- --------------------------------------------------------------------
            TAB 7: SPONSORS
            -------------------------------------------------------------------- -->
       <div id="tab-sponsors" class="admin-tab-pane" style="display: none;">
@@ -2295,9 +2458,26 @@
       </div>
 
       <!-- --------------------------------------------------------------------
-           TAB 8: GALLERY
+           TAB 8: GALLERY & HOMEPAGE POSTERS
            -------------------------------------------------------------------- -->
       <div id="tab-gallery" class="admin-tab-pane" style="display: none;">
+        <!-- Homepage 8-Second Official Posters Carousel Manager -->
+        <div class="cyber-card" style="padding: 1.4rem; margin-bottom: 1.8rem; border: 1.5px solid #000000 !important;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 1rem;">
+            <div>
+              <span class="section-tag">HOMEPAGE SHOWCASE (8s AUTO-ROTATION)</span>
+              <h2 style="font-family: var(--font-display); font-size: 1.45rem; color: #000000 !important; font-weight: 800; -webkit-text-fill-color: #000000 !important; margin: 0.25rem 0;">OFFICIAL FESTIVAL POSTERS</h2>
+              <p style="color: #334155 !important; -webkit-text-fill-color: #334155 !important; font-size: 0.85rem; font-weight: 500; margin: 0;">
+                Add, upload, or reorder posters shown in the homepage Official Festival Poster carousel (auto-cycles every 8 seconds with manual &lt; / &gt; buttons).
+              </p>
+            </div>
+            <button type="button" class="btn btn-primary" onclick="openAdminPosterModal()">+ ADD / UPLOAD POSTER</button>
+          </div>
+          <div id="admin-posters-list">
+            <!-- Rendered via renderAdminPosters() -->
+          </div>
+        </div>
+
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; flex-wrap: wrap; gap: 1rem;">
           <div>
             <span class="section-tag">VISUAL ARCHIVE</span>
@@ -2567,7 +2747,7 @@
   <script src="js/xlsx.full.min.js"></script>
   <script src="js/html5-qrcode.min.js"></script>
   <script src="js/qrcode.min.js"></script>
-  <script src="js/main.js?v=2027_EVENT_REG_TOGGLE_V80"></script>
+  <script src="js/main.js?v=2027_HOME_V83"></script>
   <!-- ========================================================================
        PAYMENT PROOF PREVIEW MODAL
        ======================================================================== -->
@@ -3387,6 +3567,216 @@
             <button type="button" class="btn btn-ghost" onclick="closeAdminCoordinatorEditModal()" style="padding: 0.5rem 1.2rem; font-size: 0.85rem;">Cancel</button>
             <button type="submit" class="btn btn-primary" style="padding: 0.5rem 1.6rem; font-size: 0.85rem; font-weight: 800;">SAVE COORDINATOR</button>
           </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       ADMIN NOTICE / CIRCULAR CRUD MODAL
+       ======================================================================== -->
+  <div id="admin-notice-modal" class="admin-modal-overlay" onclick="if (event.target === this) closeAdminNoticeModal()" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.88); z-index: 100000; align-items: center; justify-content: center; padding: 0.75rem;">
+    <div class="admin-modal-content" style="background: #FFFFFF; border: 1.5px solid #E2E8F0; border-radius: 18px; width: 100%; max-width: 680px; max-height: 96vh; overflow-y: auto; padding: 1.1rem 1.4rem; box-shadow: 0 25px 60px rgba(0,0,0,0.22); position: relative; color: #0F172A;">
+      <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1.5px solid #E2E8F0; padding-bottom: 0.5rem; margin-bottom: 0.7rem;">
+        <div>
+          <span class="section-tag" style="margin: 0; color: #0369A1; background: #E0F2FE; border-color: #BAE6FD;">OFFICIAL NOTICE BOARD</span>
+          <h3 id="admin-notice-modal-heading" style="color: #0F172A; font-family: var(--font-display); font-size: 1.12rem; margin: 0.15rem 0 0;">
+            Post Official Notice / Circular
+          </h3>
+        </div>
+        <button type="button" class="btn btn-ghost" onclick="closeAdminNoticeModal()" style="padding: 0.3rem 0.7rem; font-size: 0.9rem;" title="Close">✕</button>
+      </div>
+
+      <form id="admin-notice-form" onsubmit="event.preventDefault(); saveAdminNoticeModal();">
+        <input type="hidden" id="notice-edit-id">
+
+        <div class="admin-form-group" style="margin-bottom: 0.55rem;">
+          <label class="admin-label" for="notice-edit-title">NOTICE HEADLINE / TITLE *</label>
+          <input type="text" id="notice-edit-title" class="admin-input" placeholder="e.g. Official Schedule Update for Hackstorm 24H Hackathon" required>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr 0.95fr; gap: 0.7rem;">
+          <div class="admin-form-group" style="margin-bottom: 0.55rem;">
+            <label class="admin-label" for="notice-edit-category">CATEGORY *</label>
+            <select id="notice-edit-category" class="admin-input">
+              <option value="Announcement">Announcement</option>
+              <option value="Latest News">Latest News</option>
+              <option value="Schedule Update">Schedule Update</option>
+              <option value="General Information">General Information</option>
+              <option value="Urgent Circular">Urgent Circular</option>
+            </select>
+          </div>
+          <div class="admin-form-group" style="margin-bottom: 0.55rem;">
+            <label class="admin-label" for="notice-edit-priority">PRIORITY LEVEL</label>
+            <select id="notice-edit-priority" class="admin-input">
+              <option value="normal">Normal</option>
+              <option value="important">Important</option>
+              <option value="urgent">Urgent</option>
+            </select>
+          </div>
+          <div class="admin-form-group" style="margin-bottom: 0.55rem;">
+            <label class="admin-label" for="notice-edit-date">ISSUE DATE</label>
+            <input type="date" id="notice-edit-date" class="admin-input">
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 0.9fr 1.35fr; gap: 0.7rem;">
+          <div class="admin-form-group" style="margin-bottom: 0.55rem;">
+            <label class="admin-label" for="notice-edit-circular">CIRCULAR NO. (OPTIONAL)</label>
+            <input type="text" id="notice-edit-circular" class="admin-input" placeholder="e.g. SOIS/AR27/2027/05">
+          </div>
+          <div class="admin-form-group" style="margin-bottom: 0.55rem;">
+            <label class="admin-label" for="notice-edit-issuedby">ISSUED BY</label>
+            <input type="text" id="notice-edit-issuedby" class="admin-input" placeholder="ARENIUM'27 Organizing Secretariat">
+          </div>
+        </div>
+
+        <div class="admin-form-group" style="margin-bottom: 0.55rem;">
+          <label class="admin-label" for="notice-edit-summary">FULL NOTICE DETAILS / CIRCULAR BODY *</label>
+          <textarea id="notice-edit-summary" class="admin-textarea" rows="2" placeholder="Enter the complete formal notice details, dates, reporting instructions, or news update..." required></textarea>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem;">
+          <div class="admin-form-group" style="margin-bottom: 0.55rem;">
+            <label class="admin-label" for="notice-edit-link-label">ACTION BUTTON LABEL (OPTIONAL)</label>
+            <input type="text" id="notice-edit-link-label" class="admin-input" placeholder="e.g. Open Registration Portal">
+          </div>
+          <div class="admin-form-group" style="margin-bottom: 0.55rem;">
+            <label class="admin-label" for="notice-edit-link-url">ACTION LINK URL (OPTIONAL)</label>
+            <input type="text" id="notice-edit-link-url" class="admin-input" placeholder="e.g. register.html or https://...">
+          </div>
+        </div>
+
+        <div class="admin-form-group" style="background: #F8FAFC; border: 1.5px solid #CBD5E1; border-radius: 12px; padding: 0.65rem 0.85rem; margin-bottom: 0.55rem;">
+          <label class="admin-label" style="color: #0369A1; margin-bottom: 0.3rem;">OFFICIAL CIRCULAR ATTACHMENT (OPTIONAL PDF / IMAGE OR CLOUD LINK)</label>
+          <div style="display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; margin-bottom: 0.35rem;">
+            <input type="text" id="notice-edit-attachment-url" class="admin-input" placeholder="Paste PDF/Document URL or upload a file (max 3 MB)" style="flex: 1; min-width: 220px;">
+            <label class="btn btn-secondary" style="margin: 0; padding: 0.42rem 0.85rem; font-size: 0.76rem; cursor: pointer; white-space: nowrap; background: #0284C7; border-color: #0284C7; color: #FFF; font-weight: 800; border-radius: 8px;">
+              Upload PDF / Image
+              <input type="file" id="notice-edit-attachment-file" accept="application/pdf,image/*" style="display: none;" onchange="handleAdminNoticeAttachmentUpload(this.files[0]); this.value='';">
+            </label>
+            <button type="button" class="btn btn-ghost" onclick="clearAdminNoticeAttachment()" style="padding: 0.4rem 0.7rem; font-size: 0.75rem;">Clear</button>
+          </div>
+          <input type="text" id="notice-edit-attachment-name" class="admin-input" placeholder="Attachment Display Name (e.g. Official Circular.pdf)">
+        </div>
+
+        <div style="display: flex; gap: 1.5rem; flex-wrap: wrap; margin: 0.35rem 0 0.55rem;">
+          <label style="display: inline-flex; align-items: center; gap: 0.45rem; font-size: 0.84rem; font-weight: 700; color: #0F172A; cursor: pointer;">
+            <input type="checkbox" id="notice-edit-pinned" style="width: 16px; height: 16px;">
+            Pin to Top of Notice Board
+          </label>
+          <label style="display: inline-flex; align-items: center; gap: 0.45rem; font-size: 0.84rem; font-weight: 700; color: #0F172A; cursor: pointer;">
+            <input type="checkbox" id="notice-edit-published" checked style="width: 16px; height: 16px;">
+            Published (Visible on notice.html)
+          </label>
+        </div>
+
+        <div style="display: flex; justify-content: flex-end; gap: 0.8rem; border-top: 1.5px solid #E2E8F0; padding-top: 0.6rem;">
+          <button type="button" class="btn btn-ghost" onclick="closeAdminNoticeModal()" style="padding: 0.45rem 1.2rem; font-size: 0.84rem;">Cancel</button>
+          <button type="submit" id="admin-notice-submit-btn" class="btn btn-primary" style="padding: 0.45rem 1.5rem; font-size: 0.84rem; font-weight: 800;">SAVE &amp; SYNC NOTICE</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       ADMIN INSTAGRAM POST / REEL MODAL
+       ======================================================================== -->
+  <div id="admin-ig-post-modal" class="admin-modal-overlay" onclick="if (event.target === this) closeAdminIgPostModal()" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.88); z-index: 100000; align-items: center; justify-content: center; padding: 1.5rem;">
+    <div class="admin-modal-content" style="background: #FFFFFF; border: 1.5px solid #E2E8F0; border-radius: 20px; width: 100%; max-width: 560px; max-height: 92vh; overflow-y: auto; padding: 1.8rem; box-shadow: 0 25px 60px rgba(0,0,0,0.22); position: relative; color: #0F172A;">
+      <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1.5px solid #E2E8F0; padding-bottom: 0.8rem; margin-bottom: 1.2rem;">
+        <div>
+          <span class="section-tag" style="margin: 0; color: #0369A1; background: #E0F2FE; border-color: #BAE6FD;">@ARENIUM.OFFICIAL</span>
+          <h3 id="admin-ig-modal-heading" style="color: #0F172A; font-family: var(--font-display); font-size: 1.2rem; margin: 0.2rem 0 0;">
+            Add Instagram Post or Reel
+          </h3>
+        </div>
+        <button type="button" class="btn btn-ghost" onclick="closeAdminIgPostModal()" style="padding: 0.3rem 0.7rem; font-size: 0.9rem;" title="Close">✕</button>
+      </div>
+
+      <form id="admin-ig-post-form" onsubmit="event.preventDefault(); saveAdminIgPostModal();">
+        <input type="hidden" id="ig-edit-id">
+
+        <div class="admin-form-group">
+          <label class="admin-label" for="ig-edit-url">INSTAGRAM POST OR REEL URL *</label>
+          <input type="url" id="ig-edit-url" class="admin-input" placeholder="https://www.instagram.com/reel/... or https://www.instagram.com/p/..." required>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1.4fr 1fr; gap: 0.85rem;">
+          <div class="admin-form-group">
+            <label class="admin-label" for="ig-edit-title">DISPLAY HEADING *</label>
+            <input type="text" id="ig-edit-title" class="admin-input" placeholder="e.g. ARENIUM'27 Official Launch Reel" required>
+          </div>
+          <div class="admin-form-group">
+            <label class="admin-label" for="ig-edit-date">POST DATE</label>
+            <input type="date" id="ig-edit-date" class="admin-input">
+          </div>
+        </div>
+
+        <div class="admin-form-group">
+          <label class="admin-label" for="ig-edit-caption">FORMAL DESCRIPTION / CAPTION NOTE</label>
+          <textarea id="ig-edit-caption" class="admin-textarea" rows="3" placeholder="Brief summary displayed below the embedded post/reel..."></textarea>
+        </div>
+
+        <label style="display: inline-flex; align-items: center; gap: 0.45rem; font-size: 0.85rem; font-weight: 700; color: #0F172A; cursor: pointer; margin-bottom: 1.4rem;">
+          <input type="checkbox" id="ig-edit-active" checked style="width: 17px; height: 17px;">
+          Visible on Notice Board (notice.html)
+        </label>
+
+        <div style="display: flex; justify-content: flex-end; gap: 0.8rem; border-top: 1.5px solid #E2E8F0; padding-top: 1rem;">
+          <button type="button" class="btn btn-ghost" onclick="closeAdminIgPostModal()" style="padding: 0.5rem 1.2rem; font-size: 0.85rem;">Cancel</button>
+          <button type="submit" id="admin-ig-post-submit-btn" class="btn btn-primary" style="padding: 0.5rem 1.5rem; font-size: 0.85rem; font-weight: 800;">SAVE POST / REEL</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       ADMIN HOMEPAGE POSTER MODAL
+       ======================================================================== -->
+  <div id="admin-poster-modal" class="admin-modal-overlay" onclick="if (event.target === this) closeAdminPosterModal()" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.88); z-index: 100000; align-items: center; justify-content: center; padding: 1rem;">
+    <div class="admin-modal-content" style="background: #FFFFFF; border: 1.5px solid #E2E8F0; border-radius: 20px; width: 100%; max-width: 560px; max-height: 94vh; overflow-y: auto; padding: 1.5rem; box-shadow: 0 25px 60px rgba(0,0,0,0.22); position: relative; color: #0F172A;">
+      <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1.5px solid #E2E8F0; padding-bottom: 0.7rem; margin-bottom: 1rem;">
+        <div>
+          <span class="section-tag" style="margin: 0; color: #0369A1; background: #E0F2FE; border-color: #BAE6FD;">HOMEPAGE CAROUSEL</span>
+          <h3 id="admin-poster-modal-heading" style="color: #0F172A; font-family: var(--font-display); font-size: 1.2rem; margin: 0.2rem 0 0;">
+            Add Official Homepage Poster
+          </h3>
+        </div>
+        <button type="button" class="btn btn-ghost" onclick="closeAdminPosterModal()" style="padding: 0.3rem 0.7rem; font-size: 0.9rem;" title="Close">✕</button>
+      </div>
+
+      <form id="admin-poster-form" onsubmit="event.preventDefault(); saveAdminPosterModal();">
+        <input type="hidden" id="poster-edit-index">
+
+        <div class="admin-form-group">
+          <label class="admin-label" for="poster-edit-title">POSTER TITLE / LABEL *</label>
+          <input type="text" id="poster-edit-title" class="admin-input" placeholder="e.g. Official Launch Poster — ARENIUM'27" required>
+        </div>
+
+        <div class="admin-form-group">
+          <label class="admin-label" for="poster-edit-src">POSTER IMAGE (UPLOAD FILE OR URL / PATH) *</label>
+          <div style="display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center;">
+            <input type="text" id="poster-edit-src" class="admin-input" placeholder="e.g. images/poster-2.jpg or click Upload Image" style="flex: 1; min-width: 210px;" oninput="updateAdminHomepagePosterPreview(this.value)" required>
+            <label class="btn btn-secondary" style="margin: 0; padding: 0.45rem 0.9rem; font-size: 0.78rem; cursor: pointer; white-space: nowrap; background: #0284C7; border-color: #0284C7; color: #FFFFFF; font-weight: 800; border-radius: 8px;">
+              Upload Image
+              <input type="file" id="poster-edit-file" accept="image/*" style="display: none;" onchange="handleAdminHomepagePosterUpload(this.files[0]); this.value='';">
+            </label>
+          </div>
+          <div id="poster-edit-preview-wrap" style="display: none; align-items: center; gap: 0.8rem; margin-top: 0.65rem; background: #F8FAFC; border: 1px solid #E2E8F0; padding: 0.55rem; border-radius: 8px;">
+            <img id="poster-edit-preview" src="" alt="Poster Preview" style="width: 56px; height: 76px; object-fit: cover; border-radius: 6px; border: 1px solid #CBD5E1; background: #0B1224;">
+            <div style="font-size: 0.78rem; font-weight: 700; color: #0F172A;">Poster Image Preview Loaded</div>
+          </div>
+        </div>
+
+        <label style="display: inline-flex; align-items: center; gap: 0.45rem; font-size: 0.85rem; font-weight: 700; color: #0F172A; cursor: pointer; margin-bottom: 1rem;">
+          <input type="checkbox" id="poster-edit-active" checked style="width: 17px; height: 17px;">
+          Visible in Homepage 8s Poster Carousel
+        </label>
+
+        <div style="display: flex; justify-content: flex-end; gap: 0.8rem; border-top: 1.5px solid #E2E8F0; padding-top: 0.85rem;">
+          <button type="button" class="btn btn-ghost" onclick="closeAdminPosterModal()" style="padding: 0.48rem 1.2rem; font-size: 0.85rem;">Cancel</button>
+          <button type="submit" id="admin-poster-submit-btn" class="btn btn-primary" style="padding: 0.48rem 1.5rem; font-size: 0.85rem; font-weight: 800;">SAVE &amp; SYNC POSTER</button>
         </div>
       </form>
     </div>

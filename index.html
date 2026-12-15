@@ -42,7 +42,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
 
   <!-- Main Stylesheet -->
-  <link rel="stylesheet" href="css/style.css?v=2027_HOME_CLEAN_V69">
+  <link rel="stylesheet" href="css/style.css?v=2027_HOME_V84">
 </head>
 <body>
     
@@ -85,6 +85,9 @@
         </div>
         <div class="nav-item">
           <a href="schedule.html" class="nav-link">SCHEDULE</a>
+        </div>
+        <div class="nav-item">
+          <a href="notice.html" class="nav-link">NOTICE</a>
         </div>
         <div class="nav-item">
           <a href="register.html" class="nav-link">REGISTER</a>
@@ -292,10 +295,14 @@
           <p class="section-subtitle" style="color: #FFFFFF !important; -webkit-text-fill-color: #FFFFFF !important;">Experience a dynamic array of technical, gaming, and creative challenges.</p>
         </div>
 
-                <div class="events-preview-card reveal-on-scroll" style="padding: 2rem 1.2rem; overflow: hidden;">
-          <!-- Moving Cards Marquee Track -->
-          <div class="moving-cards-marquee-wrapper" aria-label="Moving Events Lineup Carousel">
-            <div class="moving-cards-track">
+        <div class="events-preview-card reveal-on-scroll" style="padding: 2rem 1.2rem; overflow: hidden;">
+          <!-- Moving Cards Interactive Marquee Stage (Auto-Scroll + Manual Prev/Next & Drag/Swipe) -->
+          <div class="events-marquee-stage">
+            <button type="button" class="marquee-nav-btn marquee-nav-prev" id="events-marquee-prev" aria-label="Scroll to previous events" title="Previous events">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"></polyline></svg>
+            </button>
+            <div class="moving-cards-marquee-wrapper" id="events-marquee-scroller" tabindex="0" role="region" aria-label="Events Lineup Carousel — auto-scrolls continuously, drag, swipe, or click arrows to browse previous and upcoming arenas">
+              <div class="moving-cards-track">
               <a href="events.html#tech-odyssey" class="moving-card-item" aria-label="Explore Tech Odyssey">
                 <div>
                   <span class="team-card-tag">Technical Event</span>
@@ -517,11 +524,15 @@
                 </div>
               </a>
             </div>
+            </div>
+            <button type="button" class="marquee-nav-btn marquee-nav-next" id="events-marquee-next" aria-label="Scroll to upcoming events" title="Upcoming events">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>
+            </button>
           </div>
 
           <!-- Bottom bar with buttons -->
-          <div class="events-preview-footer" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; border-top: 1px solid rgba(255, 255, 255, 0.1); padding-top: 1rem;">
-            <div style="color: #94A3B8; font-size: 0.85rem;" id="events-preview-summary-text">
+          <div class="events-preview-footer" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; border-top: 1px solid rgba(255, 255, 255, 0.14); padding-top: 1rem;">
+            <div style="color: #E2E8F0; font-size: 0.85rem; font-weight: 500;" id="events-preview-summary-text">
               10 Competitions · 2 Days · ₹1,50,000 Cash Prize Pool
             </div>
 
@@ -545,11 +556,25 @@
       <div class="container">
         <div class="poster-showcase-grid">
           
-          <!-- Poster Image Frame -->
-          <div class="poster-frame reveal-on-scroll" style="border-radius: 18px; overflow: hidden; box-shadow: 0 20px 50px rgba(0,0,0,0.35); border: 2px solid rgba(56, 189, 248, 0.4);">
-            <a href="images/arenium27-poster.jpg" target="_blank" rel="noopener noreferrer" title="Click to view full high-resolution official poster" style="display: block; cursor: zoom-in;">
-              <img src="images/arenium27-poster.jpg" alt="ARENIUM'27 Official Poster - The Arena of Innovation" width="800" height="1130" loading="lazy" style="width: 100%; height: auto; display: block; border-radius: 16px;">
-            </a>
+          <!-- Poster Image Frame (8-Second Auto-Rotating Carousel + Manual < / > Controls) -->
+          <div class="poster-frame poster-carousel-frame reveal-on-scroll" id="official-poster-carousel" tabindex="0" role="region" aria-roledescription="carousel" aria-label="ARENIUM'27 Official Festival Posters">
+            <div class="poster-carousel-viewport">
+              <a href="images/arenium27-poster.jpg" target="_blank" rel="noopener noreferrer" id="poster-carousel-zoom-link" class="poster-carousel-zoom-link" title="Click to view full high-resolution official poster">
+                <img id="poster-carousel-img" src="images/arenium27-poster.jpg" alt="ARENIUM'27 Official Poster - The Arena of Innovation" width="800" height="1130" loading="lazy" class="poster-carousel-img">
+              </a>
+
+              <button type="button" class="poster-nav-btn poster-nav-prev" id="poster-prev-btn" aria-label="Previous poster" title="Previous poster">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"></polyline></svg>
+              </button>
+              <button type="button" class="poster-nav-btn poster-nav-next" id="poster-next-btn" aria-label="Next poster" title="Next poster">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>
+              </button>
+
+              <div class="poster-carousel-hud" id="poster-carousel-hud">
+                <div class="poster-carousel-dots" id="poster-carousel-dots" aria-label="Select festival poster slide"></div>
+                <span class="poster-carousel-counter" id="poster-carousel-counter">1 / 1</span>
+              </div>
+            </div>
           </div>
 
           <!-- Information & Gallery CTA in Apple Atmospheric Glass Card -->
@@ -569,7 +594,7 @@
               </ul>
 
               <div class="poster-cta-row" style="display: flex; gap: 0.8rem; flex-wrap: wrap;">
-                <a href="images/arenium27-poster.jpg" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="display: inline-flex; align-items: center; gap: 0.4rem;">
+                <a href="images/arenium27-poster.jpg" target="_blank" rel="noopener noreferrer" id="poster-cta-view-btn" class="btn btn-primary" style="display: inline-flex; align-items: center; gap: 0.4rem;">
                   View Full Poster ↗
                 </a>
                 <a href="gallery.html" class="btn btn-secondary">
@@ -855,7 +880,7 @@
             </a>
           </div>
           <div class="footer-social-row" aria-label="Social media links">
-            <a href="https://instagram.com/arenium27" target="_blank" rel="noopener noreferrer" class="social-pill" aria-label="Instagram">
+            <a href="https://www.instagram.com/arenium.official" target="_blank" rel="noopener noreferrer" class="social-pill" aria-label="Instagram">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zm0-2.163c-3.259 0-3.667.014-4.947.072-4.358.2-6.78 2.618-6.98 6.98-.059 1.281-.073 1.689-.073 4.948 0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98 1.281.058 1.689.072 4.948.072 3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98-1.281-.059-1.69-.073-4.949-.073zm0 5.838c-3.403 0-6.162 2.759-6.162 6.162s2.759 6.163 6.162 6.163 6.162-2.759 6.162-6.163c0-3.403-2.759-6.162-6.162-6.162zm0 10.162c-2.209 0-4-1.79-4-4 0-2.209 1.791-4 4-4s4 1.791 4 4c0 2.21-1.791 4-4 4zm6.406-11.845c-.796 0-1.441.645-1.441 1.44s.645 1.44 1.441 1.44c.795 0 1.439-.645 1.439-1.44s-.644-1.44-1.439-1.44z"/></svg>
             </a>
             <a href="https://youtube.com" target="_blank" rel="noopener noreferrer" class="social-pill" aria-label="YouTube">
@@ -874,6 +899,7 @@
             <li><a href="index.html">Home</a></li>
             <li><a href="events.html">Events Lineup</a></li>
             <li><a href="schedule.html">Schedule &amp; Timetable</a></li>
+            <li><a href="notice.html">Notice Board</a></li>
             <li><a href="register.html">Registration</a></li>
             <li><a href="team.html">Our Team</a></li>
             <li><a href="winners.html">Results &amp; Winners</a></li>
@@ -959,6 +985,6 @@
   </div>
 
   <!-- Master JavaScript -->
-  <script src="js/main.js?v=2027_EVENT_REG_TOGGLE_V80"></script>
+  <script src="js/main.js?v=2027_HOME_V83"></script>
 </body>
 </html>
