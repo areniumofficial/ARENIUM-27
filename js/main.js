@@ -737,9 +737,11 @@ const FestDB = {
           maxMembers: 4,
           slotId: "day1_afternoon",
           coordinator: {
-            name: "Kaushal Kumar Singh",
-            phone: "+91 91087 40761",
-            photo: "images/coord-kaushal.svg"
+            name: "Mokshith Narishma",
+            role: "Event Head",
+            phone: "+91 77957 03011",
+            email: "Arenium.official@gmail.com",
+            photo: "images/coord-generic.svg"
           },
           rulebook: {
             overview: "A multi-stage technical treasure hunt featuring technical reasoning questions, hidden clues embedded across campus, and rapid syntax debugging.",
@@ -777,9 +779,11 @@ const FestDB = {
           maxMembers: 4,
           slotId: "day2_morning",
           coordinator: {
-            name: "Abhyas Kathuria",
-            phone: "+91 85958 48421",
-            photo: "images/coord-abhyas.svg"
+            name: "Saswata Chatterjee",
+            role: "Event Head",
+            phone: "+91 97483 79047",
+            email: "Arenium.official@gmail.com",
+            photo: "images/coord-generic.svg"
           },
           rulebook: {
             overview: "A competitive programming sprint where teams demonstrate syntax accuracy, algorithmic mastery, and muscle memory without visual feedback.",
@@ -817,9 +821,11 @@ const FestDB = {
           maxMembers: 3,
           slotId: "day1_afternoon",
           coordinator: {
-            name: "Vimal Raj",
-            phone: "+91 96201 92249",
-            photo: "images/coord-vimal.svg"
+            name: "Padmini DS",
+            role: "Event Head",
+            phone: "+91 78928 32035",
+            email: "Arenium.official@gmail.com",
+            photo: "images/coord-generic.svg"
           },
           rulebook: {
             overview: "Participants receive an on-the-spot problem statement to craft an intuitive mobile or web interface, complete with user journey mapping and interactive prototyping.",
@@ -857,9 +863,11 @@ const FestDB = {
           maxMembers: 2,
           slotId: "day1_afternoon",
           coordinator: {
-            name: "Ashlin Siddharth",
-            phone: "+91 87976 86786",
-            photo: "images/coord-ashlin.svg"
+            name: "Neeraj S Gaira",
+            role: "Event Head",
+            phone: "+91 70117 62139",
+            email: "Arenium.official@gmail.com",
+            photo: "images/coord-generic.svg"
           },
           rulebook: {
             overview: "An academic and technical presentation symposium celebrating innovative computing research, system architectures, and emerging technologies.",
@@ -896,9 +904,11 @@ const FestDB = {
           maxMembers: 3,
           slotId: "day2_morning",
           coordinator: {
-            name: "Vimal Raj",
-            phone: "+91 96201 92249",
-            photo: "images/coord-vimal.svg"
+            name: "Shubham Singh Chauhan",
+            role: "Event Head",
+            phone: "+91 73103 47742",
+            email: "Arenium.official@gmail.com",
+            photo: "images/coord-generic.svg"
           },
           rulebook: {
             overview: "A business and technology pitchathon where student founders showcase scalable software or hardware solutions, market research, revenue models, and MVP prototypes.",
@@ -935,9 +945,11 @@ const FestDB = {
           maxMembers: 4,
           slotId: "day2_morning",
           coordinator: {
-            name: "Kaushal Kumar Singh",
-            phone: "+91 91087 40761",
-            photo: "images/coord-kaushal.svg"
+            name: "Rohan Celestine",
+            role: "Event Head",
+            phone: "+91 95441 93548",
+            email: "Arenium.official@gmail.com",
+            photo: "images/coord-generic.svg"
           },
           rulebook: {
             overview: "End-to-end data analytics challenge from exploratory data analysis (EDA) to predictive modeling and executive storytelling dashboards.",
@@ -975,9 +987,11 @@ const FestDB = {
           maxMembers: 4,
           slotId: "hackathon_24h",
           coordinator: {
-            name: "Abhyas Kathuria",
-            phone: "+91 85958 48421",
-            photo: "images/coord-abhyas.svg"
+            name: "Jibran Ahmed",
+            role: "Event Head",
+            phone: "+91 98805 16156",
+            email: "Arenium.official@gmail.com",
+            photo: "images/coord-generic.svg"
           },
           rulebook: {
             overview: "A continuous 24-hour development sprint bringing student developers together to build production-grade web, mobile, AI, or hardware solutions.",
@@ -1016,9 +1030,11 @@ const FestDB = {
           maxMembers: 4,
           slotId: "gaming_flex",
           coordinator: {
-            name: "Ashlin Siddharth",
-            phone: "+91 87976 86786",
-            photo: "images/coord-ashlin.svg"
+            name: "Subham Kumar",
+            role: "Event Head",
+            phone: "+91 91424 08487",
+            email: "Arenium.official@gmail.com",
+            photo: "images/coord-generic.svg"
           },
           rulebook: {
             overview: "Collegiate esports championship played across dedicated low-latency tournament LAN networks with official tournament referees.",
@@ -1112,9 +1128,11 @@ const FestDB = {
           maxMembers: 8,
           slotId: "day2_morning",
           coordinator: {
-            name: "Kaushal Kumar Singh",
-            phone: "+91 91087 40761",
-            photo: "images/coord-kaushal.svg"
+            name: "Thishon Samuel T",
+            role: "Event Head",
+            phone: "+91 98869 91233",
+            email: "Arenium.official@gmail.com",
+            photo: "images/coord-generic.svg"
           },
           rulebook: {
             overview: "A strategic business auction simulation where teams manage a virtual budget, acquire corporate assets, analyze market scenarios, and pitch their business portfolio.",
@@ -1559,20 +1577,115 @@ const FestDB = {
     });
   },
 
-  _normalizeEvents(list) {
+  _parseRecoveredObject(val) {
+    if (!val) return null;
+    if (typeof val === "object" && !Array.isArray(val)) {
+      if (val["0"] === "@" && val["1"] === "{") {
+        let joined = "";
+        for (let i = 0; Object.prototype.hasOwnProperty.call(val, String(i)); i++) {
+          joined += val[String(i)];
+        }
+        return this._parseRecoveredObject(joined);
+      }
+      return { ...val };
+    }
+    if (typeof val === "string") {
+      const trimmed = val.trim();
+      if (trimmed.startsWith("@{") && trimmed.endsWith("}")) {
+        const inner = trimmed.slice(2, -1);
+        const parts = inner.split("; ");
+        const out = {};
+        let lastKey = null;
+        for (const rawPart of parts) {
+          const part = rawPart.trim();
+          const eqIdx = part.indexOf("=");
+          if (eqIdx > 0) {
+            const candidateKey = part.slice(0, eqIdx).trim();
+            if (/^[A-Za-z0-9_-]+$/.test(candidateKey)) {
+              out[candidateKey] = part.slice(eqIdx + 1).trim();
+              lastKey = candidateKey;
+              continue;
+            }
+          }
+          if (lastKey) {
+            out[lastKey] = `${out[lastKey]}; ${part}`;
+          }
+        }
+        return Object.keys(out).length ? out : null;
+      }
+    }
+    return null;
+  },
+
+  _normalizeEvents(list, defaultEventsList) {
     if (!Array.isArray(list)) return [];
+    const fallbackDefaults = Array.isArray(defaultEventsList)
+      ? defaultEventsList
+      : (typeof this.getDefaults === "function" ? (this.getDefaults().events || []) : []);
+
     return list.map(ev => {
       if (!ev || typeof ev !== "object") return ev;
       const copy = { ...ev };
-      if (!Array.isArray(copy.coordinators) || copy.coordinators.length === 0) {
-        copy.coordinators = copy.coordinator ? [{ ...copy.coordinator }] : [];
-      } else {
-        copy.coordinators = copy.coordinators.map(c => ({ ...c }));
+      const defEv = fallbackDefaults.find(d => d && d.id === copy.id) || {};
+
+      const normalizeCoordList = (rawList) => {
+        if (!Array.isArray(rawList)) return [];
+        const cleaned = [];
+        for (const item of rawList) {
+          const obj = this._parseRecoveredObject(item);
+          if (obj && obj.name && String(obj.name).trim()) {
+            cleaned.push({
+              name: String(obj.name).trim(),
+              role: obj.role ? String(obj.role).trim() : "",
+              phone: obj.phone ? String(obj.phone).trim() : "",
+              email: obj.email ? String(obj.email).trim() : "Arenium.official@gmail.com",
+              photo: obj.photo ? String(obj.photo).trim() : "images/coord-generic.svg"
+            });
+          }
+        }
+        return cleaned;
+      };
+
+      let normalizedCoords = normalizeCoordList(copy.coordinators);
+      if (normalizedCoords.length === 0) {
+        const singleObj = this._parseRecoveredObject(copy.coordinator);
+        if (singleObj && singleObj.name && String(singleObj.name).trim()) {
+          normalizedCoords = [{
+            name: String(singleObj.name).trim(),
+            role: singleObj.role ? String(singleObj.role).trim() : "Event Head",
+            phone: singleObj.phone ? String(singleObj.phone).trim() : "",
+            email: singleObj.email ? String(singleObj.email).trim() : "Arenium.official@gmail.com",
+            photo: singleObj.photo ? String(singleObj.photo).trim() : "images/coord-generic.svg"
+          }];
+        }
       }
-      if (copy.coordinators.length > 0) {
-        // Always hydrate ev.coordinator from ev.coordinators[0] in memory
-        copy.coordinator = { ...copy.coordinators[0] };
+      if (normalizedCoords.length === 0) {
+        normalizedCoords = normalizeCoordList(defEv.coordinators);
+        if (normalizedCoords.length === 0 && defEv.coordinator && defEv.coordinator.name) {
+          normalizedCoords = [{ ...defEv.coordinator }];
+        }
       }
+
+      copy.coordinators = normalizedCoords;
+      copy.coordinator = copy.coordinators.length > 0 ? { ...copy.coordinators[0] } : {};
+
+      // Repair stringified rulebook / System.Object[] arrays if present in stale local/cloud cache
+      const defRb = (defEv.rulebook && typeof defEv.rulebook === "object") ? defEv.rulebook : {};
+      const parsedRb = this._parseRecoveredObject(copy.rulebook);
+      if (parsedRb) {
+        copy.rulebook = {
+          overview: parsedRb.overview || defRb.overview || "",
+          eligibility: parsedRb.eligibility || defRb.eligibility || "",
+          teamSize: parsedRb.teamSize || defRb.teamSize || "",
+          rounds: Array.isArray(parsedRb.rounds) ? parsedRb.rounds : (Array.isArray(defRb.rounds) ? [...defRb.rounds] : []),
+          rules: Array.isArray(parsedRb.rules) ? parsedRb.rules : (Array.isArray(defRb.rules) ? [...defRb.rules] : []),
+          judging: parsedRb.judging || defRb.judging || "",
+          cashPrize: parsedRb.cashPrize || defRb.cashPrize || ""
+        };
+      } else if (!copy.rulebook && Object.keys(defRb).length) {
+        copy.rulebook = JSON.parse(JSON.stringify(defRb));
+      }
+
       return copy;
     });
   },
@@ -1581,9 +1694,12 @@ const FestDB = {
     const src = (parsed && typeof parsed === "object") ? parsed : {};
     const defaults = this.getDefaults();
     const parsedSettings = (src.settings && typeof src.settings === "object") ? src.settings : {};
+    const parsedReg = (parsedSettings.registrationConfig && typeof parsedSettings.registrationConfig === "object") ? parsedSettings.registrationConfig : {};
+    const repairedFees = this._parseRecoveredObject(parsedReg.fees) || defaults.settings.registrationConfig.fees;
     const regConfig = {
       ...defaults.settings.registrationConfig,
-      ...(parsedSettings.registrationConfig || {})
+      ...parsedReg,
+      fees: repairedFees
     };
     if (!regConfig.paymentGatewayUrlInternal) {
       regConfig.paymentGatewayUrlInternal = regConfig.paymentGatewayUrl || "https://pages.razorpay.com/arenium27-pay";
@@ -1618,6 +1734,10 @@ const FestDB = {
         }))
       : defaults.settings.festivalPosters.map(p => ({ ...p }));
 
+    const repairedAdminUsers = Array.isArray(parsedSettings.adminUsers) && parsedSettings.adminUsers.length
+      ? parsedSettings.adminUsers.map(u => this._parseRecoveredObject(u)).filter(u => u && u.email)
+      : [];
+
     const settings = {
       ...defaults.settings,
       ...parsedSettings,
@@ -1627,7 +1747,8 @@ const FestDB = {
       paymentGatewayUrlAccommodation: regConfig.paymentGatewayUrlAccommodation,
       registrationConfig: regConfig,
       instagramConfig: igConfig,
-      festivalPosters
+      festivalPosters,
+      adminUsers: repairedAdminUsers.length ? repairedAdminUsers : defaults.settings.adminUsers
     };
 
     if (!settings.registrationManualPdf && regConfig.manualPdf) {
