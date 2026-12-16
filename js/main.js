@@ -7,6 +7,27 @@
 // ==========================================================================
 // 0. ASSET PATH RESOLVER (NORMALIZES RELATIVE IMAGE PATHS & PREVENTS 404S)
 // ==========================================================================
+const ARENIUM_LEADERSHIP_ASSET_VERSION = "2027_LEAD_V86";
+const ARENIUM_LEGACY_LEADER_MAP = {
+  "images/leader-provc.jpg": "images/PVC  Dr.Sivaperumal.jpeg",
+  "images/leader-provc.svg": "images/PVC  Dr.Sivaperumal.jpeg",
+  "images/leader-vc.jpg": "images/VC Dr.SJ Thriuvengadam.jpeg",
+  "images/leader-vc.svg": "images/VC Dr.SJ Thriuvengadam.jpeg",
+  "images/leader-dean.jpg": "images/Dean Dr.R Mahalakshmi.jpeg",
+  "images/leader-dean.svg": "images/Dean Dr.R Mahalakshmi.jpeg",
+  "images/leader-hod.svg": "images/HOD -  PG  Dr.Renukadevi.jpeg",
+  "images/leader-hod-pg.jpg": "images/HOD -  PG  Dr.Renukadevi.jpeg",
+  "images/leader-ug.svg": "images/HOD - UG Dr.Vetrimani Elangovan.jpeg",
+  "images/leader-hod-ug.jpg": "images/HOD - UG Dr.Vetrimani Elangovan.jpeg"
+};
+const ARENIUM_VERSIONED_LEADERSHIP_ASSETS = new Set([
+  "images/PVC  Dr.Sivaperumal.jpeg",
+  "images/VC Dr.SJ Thriuvengadam.jpeg",
+  "images/Dean Dr.R Mahalakshmi.jpeg",
+  "images/HOD -  PG  Dr.Renukadevi.jpeg",
+  "images/HOD - UG Dr.Vetrimani Elangovan.jpeg"
+]);
+
 function resolveAssetPath(path, fallback = "images/coord-generic.svg") {
   if (!path) return fallback;
   path = String(path).trim();
@@ -14,12 +35,23 @@ function resolveAssetPath(path, fallback = "images/coord-generic.svg") {
     path.startsWith("http://") ||
     path.startsWith("https://") ||
     path.startsWith("data:") ||
-    path.startsWith("blob:") ||
-    path.startsWith("images/")
+    path.startsWith("blob:")
   ) {
     return path;
   }
-  return "images/" + path;
+  path = path.replace(/\\/g, "/").replace(/^\.\//, "");
+  while (path.startsWith("images/images/")) {
+    path = path.slice("images/".length);
+  }
+  if (!path.startsWith("images/")) {
+    path = "images/" + path;
+  }
+  const cleanPath = path.split("?")[0];
+  const mappedPath = ARENIUM_LEGACY_LEADER_MAP[cleanPath.toLowerCase()] || cleanPath;
+  if (ARENIUM_VERSIONED_LEADERSHIP_ASSETS.has(mappedPath)) {
+    return `${mappedPath}?v=${ARENIUM_LEADERSHIP_ASSET_VERSION}`;
+  }
+  return path;
 }
 window.resolveAssetPath = resolveAssetPath;
 
@@ -640,7 +672,7 @@ const FestDB = {
           name: "Dr. Sivaperumal",
           role: "Pro Vice-Chancellor · Presidency University",
           bio: "Guiding institutional growth, research initiatives, and academic excellence across Presidency University.",
-          photo: "images/PVC  Dr.Sivaperumal.jpeg"
+          photo: "images/PVC  Dr.Sivaperumal.jpeg?v=2027_LEAD_V86"
         },
         {
           id: "lead-vc",
@@ -648,7 +680,7 @@ const FestDB = {
           name: "Dr. S. J. Thiruvengadam",
           role: "Vice-Chancellor · Presidency University",
           bio: "Leading Presidency University's strategic vision, global partnerships, and innovation ecosystem.",
-          photo: "images/VC Dr.SJ Thriuvengadam.jpeg"
+          photo: "images/VC Dr.SJ Thriuvengadam.jpeg?v=2027_LEAD_V86"
         },
         {
           id: "lead-dean",
@@ -656,7 +688,7 @@ const FestDB = {
           name: "Dr. R. Mahalakshmi",
           role: "Dean · School of Information Science",
           bio: "Guiding the academic vision, industry alliances, and innovation ecosystem of SOIS Presidency University.",
-          photo: "images/Dean Dr.R Mahalakshmi.jpeg"
+          photo: "images/Dean Dr.R Mahalakshmi.jpeg?v=2027_LEAD_V86"
         },
         {
           id: "lead-hod",
@@ -664,7 +696,7 @@ const FestDB = {
           name: "Dr. Renukadevi",
           role: "HOD (PG) · School of Information Science",
           bio: "Fostering postgraduate research, competitive coding culture, and national collegiate hackathons across SOIS.",
-          photo: "images/HOD -  PG  Dr.Renukadevi.jpeg"
+          photo: "images/HOD -  PG  Dr.Renukadevi.jpeg?v=2027_LEAD_V86"
         },
         {
           id: "lead-ug",
@@ -672,7 +704,7 @@ const FestDB = {
           name: "Dr. Vetrimani Elangovan",
           role: "HOD (UG) · School of Information Science",
           bio: "Directing undergraduate computing specializations, student mentoring, and fest operations.",
-          photo: "images/HOD - UG Dr.Vetrimani Elangovan.jpeg"
+          photo: "images/HOD - UG Dr.Vetrimani Elangovan.jpeg?v=2027_LEAD_V86"
         }
       ],
       soisFaculty: [
@@ -1292,6 +1324,12 @@ const FestDB = {
           title: "ARENIUM'27 Official Fest Poster",
           tag: "OFFICIAL FESTIVAL POSTER",
           src: "images/arenium27-poster.jpg"
+        },
+        {
+          id: "g-event-lineup-poster",
+          title: "Event Lineup Poster",
+          tag: "OFFICIAL EVENT LINEUP",
+          src: "images/Lineup.jpeg"
         }
       ],
       notices: [
@@ -1466,7 +1504,7 @@ const FestDB = {
           bio: "Chief Patron guiding academic vision, industry alignment, and technical excellence across all ARENIUM'27 competitive arenas.",
           phone: "",
           email: "sois.dean@presidencyuniversity.in",
-          photo: "images/leader-dean.jpg"
+          photo: "images/Dean Dr.R Mahalakshmi.jpeg?v=2027_LEAD_V86"
         },
         {
           id: "team-faculty-2",
@@ -1486,7 +1524,7 @@ const FestDB = {
           bio: "Faculty mentor supporting curriculum-aligned technical tracks, hackathon problem statements, and academic evaluation panels.",
           phone: "",
           email: "sois@presidencyuniversity.in",
-          photo: "images/leader-dean.jpg"
+          photo: "images/HOD -  PG  Dr.Renukadevi.jpeg?v=2027_LEAD_V86"
         },
         {
           id: "team-faculty-4",
@@ -1496,7 +1534,7 @@ const FestDB = {
           bio: "Faculty mentor guiding coding challenges, data analysis competitions, and computational lab logistics.",
           phone: "",
           email: "sois@presidencyuniversity.in",
-          photo: "images/leader-dean.jpg"
+          photo: "images/HOD - UG Dr.Vetrimani Elangovan.jpeg?v=2027_LEAD_V86"
         },
         {
           id: "team-vol-1",
@@ -1771,13 +1809,13 @@ const FestDB = {
         const stored = Array.isArray(src.leadership) && src.leadership.length ? src.leadership : null;
         if (!stored) return defaults.leadership;
         const hasStalePlaceholders = stored.some(l =>
-          (l.photo && /leader-(provc|vc|dean|hod|ug)\.(svg|jpg)$/i.test(l.photo)) ||
+          (l.photo && /leader-(provc|vc|dean|hod|hod-pg|hod-ug|ug)\.(svg|jpg|jpeg)$/i.test(l.photo)) ||
           /Dr\. Vidya Shetty|Dr\. C\. Kalaiarasan|Dr\. K\. G\. Mohan/i.test(l.name || "")
         );
         const list = hasStalePlaceholders ? defaults.leadership : stored;
         return list.map(l => ({
           ...l,
-          photo: resolveAssetPath(l.photo, "images/leader-dean.jpg")
+          photo: resolveAssetPath(l.photo, "images/Dean Dr.R Mahalakshmi.jpeg?v=2027_LEAD_V86")
         }));
       })(),
       soisFaculty: Array.isArray(src.soisFaculty) && src.soisFaculty.length ? src.soisFaculty : defaults.soisFaculty,
@@ -2492,13 +2530,13 @@ const FestDB = {
         // Leadership diff check
         if (Array.isArray(cloudConfig.leadership) && cloudConfig.leadership.length > 0) {
           const hasStalePlaceholders = cloudConfig.leadership.some(l =>
-            (l.photo && /leader-(provc|vc|dean|hod|ug)\.(svg|jpg)$/i.test(l.photo)) ||
+            (l.photo && /leader-(provc|vc|dean|hod|hod-pg|hod-ug|ug)\.(svg|jpg|jpeg)$/i.test(l.photo)) ||
             /Dr\. Vidya Shetty|Dr\. C\. Kalaiarasan|Dr\. K\. G\. Mohan/i.test(l.name || "")
           );
           if (!hasStalePlaceholders) {
             const normalizedLeadership = cloudConfig.leadership.map(l => ({
               ...l,
-              photo: resolveAssetPath(l.photo, "images/leader-dean.jpg")
+              photo: resolveAssetPath(l.photo, "images/Dean Dr.R Mahalakshmi.jpeg?v=2027_LEAD_V86")
             }));
             const l1 = JSON.stringify(localData.leadership || []);
             const l2 = JSON.stringify(normalizedLeadership);
@@ -3823,7 +3861,7 @@ function initTeamSections(db) {
         card.className = "editorial-card team-card reveal-on-scroll is-visible";
         card.innerHTML = `
           <div class="team-photo-wrap">
-            <img src="${resolveAssetPath(l.photo, 'images/leader-dean.jpg')}" alt="${l.name}" class="team-avatar-img" loading="lazy">
+            <img src="${resolveAssetPath(l.photo, 'images/Dean Dr.R Mahalakshmi.jpeg?v=2027_LEAD_V86')}" alt="${l.name}" class="team-avatar-img" loading="lazy">
           </div>
           <div class="team-card-content">
             <span class="team-card-tag">${l.tag}</span>
@@ -7873,7 +7911,7 @@ function renderAdminLeadership(db) {
     div.style.marginBottom = "1rem";
     div.innerHTML = `
       <div style="display:flex; gap:1rem; align-items:center;">
-        <img src="${resolveAssetPath(l.photo, 'images/leader-dean.jpg')}" style="width:60px; height:60px; border-radius:50%; border:2px solid var(--neon-yellow); object-fit:cover;">
+        <img src="${resolveAssetPath(l.photo, 'images/Dean Dr.R Mahalakshmi.jpeg?v=2027_LEAD_V86')}" style="width:60px; height:60px; border-radius:50%; border:2px solid var(--neon-yellow); object-fit:cover;">
         <div style="flex:1;">
           <span style="font-size:0.7rem; color:var(--neon-yellow); font-family:var(--font-mono);">${l.tag}</span>
           <h4 style="color: var(--text-primary); font-family:var(--font-display);">${l.name}</h4>
@@ -7901,7 +7939,7 @@ window.editAdminLeader = async function(id) {
   if (newBio) l.bio = newBio;
 
   const newPhoto = prompt("Photo Image URL / Path (e.g. images/Dean Dr.R Mahalakshmi.jpeg):", l.photo);
-  if (newPhoto) l.photo = resolveAssetPath(newPhoto.trim(), "images/leader-dean.jpg");
+  if (newPhoto) l.photo = resolveAssetPath(newPhoto.trim(), "images/Dean Dr.R Mahalakshmi.jpeg?v=2027_LEAD_V86");
 
   await persistAdminSectionUpdate(
     db,
