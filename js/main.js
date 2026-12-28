@@ -1615,6 +1615,53 @@ const FestDB = {
     });
   },
 
+  _normalizeLeadership(list, fallbackList) {
+    const defList = Array.isArray(fallbackList) ? fallbackList : this.getDefaults().leadership;
+    const src = (Array.isArray(list) && list.length) ? list : defList;
+    const hasStalePlaceholders = src.some(l =>
+      (l && l.photo && /leader-(provc|vc|dean|hod|hod-pg|hod-ug|ug)\.(svg|jpg|jpeg)(?:[?#].*)?$/i.test(l.photo)) ||
+      /Dr\. Vidya Shetty|Dr\. C\. Kalaiarasan|Dr\. K\. G\. Mohan/i.test((l && l.name) || "")
+    );
+    const base = hasStalePlaceholders ? defList : src;
+
+    // Repair swapped Pro VC (Dr. Sivaperumal) and VC (Dr. S. J. Thiruvengadam) records from legacy cloud saves
+    const mapped = base.map(l => {
+      if (!l || typeof l !== "object") return l;
+      const item = { ...l };
+      const nameStr = String(item.name || "");
+      const defProVc = defList.find(d => d.id === "lead-provc") || {};
+      const defVc = defList.find(d => d.id === "lead-vc") || {};
+
+      if (/sivaperumal/i.test(nameStr)) {
+        item.id = "lead-provc";
+        item.tag = "PATRON / PRO VC";
+        if (!item.role || !/pro\s*vice[-\s]*chancellor/i.test(item.role)) {
+          item.role = defProVc.role || "Pro Vice-Chancellor · Presidency University";
+        }
+        item.photo = resolveAssetPath(item.photo, defProVc.photo || "images/PVC  Dr.Sivaperumal.jpeg?v=2027_LEAD_V86");
+      } else if (/thiruvengadam/i.test(nameStr)) {
+        item.id = "lead-vc";
+        item.tag = "CHIEF PATRON / VC";
+        if (!item.role || /pro\s*vice[-\s]*chancellor/i.test(item.role) || !/vice[-\s]*chancellor/i.test(item.role)) {
+          item.role = defVc.role || "Vice-Chancellor · Presidency University";
+        }
+        item.photo = resolveAssetPath(item.photo, defVc.photo || "images/VC Dr.SJ Thriuvengadam.jpeg?v=2027_LEAD_V86");
+      } else {
+        item.photo = resolveAssetPath(item.photo, "images/Dean Dr.R Mahalakshmi.jpeg?v=2027_LEAD_V86");
+      }
+      return item;
+    });
+
+    const proIdx = mapped.findIndex(l => l && l.id === "lead-provc");
+    const vcIdx = mapped.findIndex(l => l && l.id === "lead-vc");
+    if (proIdx !== -1 && vcIdx !== -1 && proIdx > vcIdx) {
+      const tmp = mapped[vcIdx];
+      mapped[vcIdx] = mapped[proIdx];
+      mapped[proIdx] = tmp;
+    }
+    return mapped;
+  },
+
   _parseRecoveredObject(val) {
     if (!val) return null;
     if (typeof val === "object" && !Array.isArray(val)) {
@@ -1805,19 +1852,7 @@ const FestDB = {
     const state = {
       settings,
       coordinators: this._normalizeCoordinators(src.coordinators, defaults.coordinators),
-      leadership: (() => {
-        const stored = Array.isArray(src.leadership) && src.leadership.length ? src.leadership : null;
-        if (!stored) return defaults.leadership;
-        const hasStalePlaceholders = stored.some(l =>
-          (l.photo && /leader-(provc|vc|dean|hod|hod-pg|hod-ug|ug)\.(svg|jpg|jpeg)$/i.test(l.photo)) ||
-          /Dr\. Vidya Shetty|Dr\. C\. Kalaiarasan|Dr\. K\. G\. Mohan/i.test(l.name || "")
-        );
-        const list = hasStalePlaceholders ? defaults.leadership : stored;
-        return list.map(l => ({
-          ...l,
-          photo: resolveAssetPath(l.photo, "images/Dean Dr.R Mahalakshmi.jpeg?v=2027_LEAD_V86")
-        }));
-      })(),
+      leadership: this._normalizeLeadership(src.leadership, defaults.leadership),
       soisFaculty: Array.isArray(src.soisFaculty) && src.soisFaculty.length ? src.soisFaculty : defaults.soisFaculty,
       events: this._normalizeEvents(eventsRaw),
       schedule: (() => {
@@ -2534,10 +2569,7 @@ const FestDB = {
             /Dr\. Vidya Shetty|Dr\. C\. Kalaiarasan|Dr\. K\. G\. Mohan/i.test(l.name || "")
           );
           if (!hasStalePlaceholders) {
-            const normalizedLeadership = cloudConfig.leadership.map(l => ({
-              ...l,
-              photo: resolveAssetPath(l.photo, "images/Dean Dr.R Mahalakshmi.jpeg?v=2027_LEAD_V86")
-            }));
+            const normalizedLeadership = this._normalizeLeadership(cloudConfig.leadership, this.getDefaults().leadership);
             const l1 = JSON.stringify(localData.leadership || []);
             const l2 = JSON.stringify(normalizedLeadership);
             if (l1 !== l2) {
