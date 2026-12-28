@@ -667,20 +667,20 @@ const FestDB = {
       ],
       leadership: [
         {
-          id: "lead-provc",
-          tag: "PATRON / PRO VC",
-          name: "Dr. Sivaperumal",
-          role: "Pro Vice-Chancellor · Presidency University",
-          bio: "Guiding institutional growth, research initiatives, and academic excellence across Presidency University.",
-          photo: "images/PVC  Dr.Sivaperumal.jpeg?v=2027_LEAD_V86"
-        },
-        {
           id: "lead-vc",
           tag: "CHIEF PATRON / VC",
           name: "Dr. S. J. Thiruvengadam",
           role: "Vice-Chancellor · Presidency University",
           bio: "Leading Presidency University's strategic vision, global partnerships, and innovation ecosystem.",
           photo: "images/VC Dr.SJ Thriuvengadam.jpeg?v=2027_LEAD_V86"
+        },
+        {
+          id: "lead-provc",
+          tag: "PATRON / PRO VC",
+          name: "Dr. Sivaperumal",
+          role: "Pro Vice-Chancellor · Presidency University",
+          bio: "Guiding institutional growth, research initiatives, and academic excellence across Presidency University.",
+          photo: "images/PVC  Dr.Sivaperumal.jpeg?v=2027_LEAD_V86"
         },
         {
           id: "lead-dean",
@@ -1652,9 +1652,10 @@ const FestDB = {
       return item;
     });
 
+    // Ensure CHIEF PATRON / VC (Dr. S. J. Thiruvengadam) is 1st and PATRON / PRO VC (Dr. Sivaperumal) is 2nd
     const proIdx = mapped.findIndex(l => l && l.id === "lead-provc");
     const vcIdx = mapped.findIndex(l => l && l.id === "lead-vc");
-    if (proIdx !== -1 && vcIdx !== -1 && proIdx > vcIdx) {
+    if (proIdx !== -1 && vcIdx !== -1 && vcIdx > proIdx) {
       const tmp = mapped[vcIdx];
       mapped[vcIdx] = mapped[proIdx];
       mapped[proIdx] = tmp;
